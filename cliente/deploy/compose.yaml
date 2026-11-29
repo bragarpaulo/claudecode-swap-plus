@@ -31,11 +31,12 @@ services:
     container_name: swap-plus-cliente-hermes
     restart: unless-stopped
     user: "10000:10000"
-    # Um processo Node só, que acorda a cada 30 s.
-    cpus: "0.25"
-    mem_limit: 128m
-    memswap_limit: 128m
-    pids_limit: 32
+    # Um processo Node só, que acorda a cada 30 s. Teto aumentado em 22/11/2026 (era 0.25 CPU, 128m, 32 processos):
+    # o relatório do servidor acusava a CPU freada em 32% do tempo.
+    cpus: "1.0"
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

@@ -93,7 +93,7 @@ test("panel.js × panel.html: todo id procurado existe (e é único)", () => {
 
 test("mensagens: tudo o que a tela manda tem quem receba na extensão; nada do que saiu da tela é mandado", () => {
   const enviados = [...new Set(todas(js, /send\(\{\s*type:\s*"(\w+)"/g))].sort();
-  assert.deepEqual(enviados, ["checkUpdates", "connectServer", "disconnectServer", "openPanel", "ready", "saveAlerts", "setEnabled", "switch", "ui", "useServerAccount"]);
+  assert.deepEqual(enviados, ["checkUpdates", "connectServer", "deviceModel", "disconnectServer", "openPanel", "ready", "saveAlerts", "setEnabled", "switch", "ui", "useServerAccount"]);
   assert.equal((js.match(/\bsend\(/g) || []).length, todas(js, /send\(\{\s*type:\s*"(\w+)"/g).length, "todo send( ) leva o tipo escrito ali mesmo");
   assert.equal((js.match(/postMessage\(/g) || []).length, 1, "a tela só fala com a extensão pelo send( )");
   for (const tipo of enviados) assert.ok(handleMessage.includes(`case "${tipo}":`), `a extensão trata a mensagem ${tipo}`);
@@ -453,6 +453,34 @@ test("trocar de conta: conta permitida manda switch; login morto, fora da troca 
   tela.clicar(tela.botaoDaConta(5));
   assert.deepEqual(tela.levar(), []);
   inteira(tela, "trocar de conta");
+});
+
+test("mais opções: modelo deste computador (3.7.0) — automático ou fixo; manda deviceModel; servidor antigo deixa a lista parada", () => {
+  const tela = abrirTela();
+  tela.levar();
+  const opcoes = [{ id: "claude-fable-5-2", label: "Fable 5.2" }, { id: "claude-opus-5-5", label: "Opus 5.5" }];
+  // Servidor antigo (ou estado sem o campo): parado, com a explicação.
+  tela.entregar(estado());
+  assert.equal(tela.$("devModel").disabled, true);
+  assert.match(tela.texto(tela.$("devModelNote")), /servidor Swap Plus 2.9.0 ou mais novo/);
+  // Automático: a lista traz os modelos e a nota diz pelo que o servidor escolhe a conta.
+  tela.entregar(estado((s) => (s.deviceModel = { supported: true, value: null, label: null, options: opcoes, want: ["Fable"], defaultLabel: "Fable" })));
+  const sel = tela.$("devModel");
+  assert.equal(sel.disabled, false);
+  assert.equal(sel.value, "");
+  assert.deepEqual(sel.children.map((o) => [o.value, tela.texto(o)]), [["", "Automático (o modelo que estiver em uso)"], ["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"]]);
+  assert.match(tela.texto(tela.$("devModelNote")), /^Automático: .*(agora: Fable)/);
+  // A pessoa escolhe o Fable: vai a mensagem; o estado confirma e a nota muda.
+  sel.value = "claude-fable-5-2";
+  sel.disparar("change");
+  assert.deepEqual(tela.levar(), [{ type: "deviceModel", model: "claude-fable-5-2" }]);
+  tela.entregar(estado((s) => (s.deviceModel = { supported: true, value: "claude-fable-5-2", label: "Fable 5.2", options: opcoes, want: ["Fable"], defaultLabel: "Fable 5.2" })));
+  assert.equal(tela.$("devModel").value, "claude-fable-5-2");
+  assert.match(tela.texto(tela.$("devModelNote")), /^Fixo em Fable 5.2: o servidor só manda este computador para conta que tem esse modelo/);
+  // De volta ao automático: null.
+  tela.$("devModel").value = "";
+  tela.$("devModel").disparar("change");
+  assert.deepEqual(tela.levar(), [{ type: "deviceModel", model: null }]);
 });
 
 test("mais opções: avisos mandam saveAlerts só com o que mudou (sliders depois de uma pausa); exibição, atualizações e painel", () => {

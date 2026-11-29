@@ -477,6 +477,9 @@ function createWeb(deps) {
         connected,
         presence: PRESENCES.has(d.presence) ? d.presence : active ? "active" : connected ? "connected" : "none",
         assigned: d.assigned ?? null,
+        model: typeof d.model === "string" && d.model ? d.model : null, // modelo fixo do serviço (2.9.0); null = automático
+        defaultModel: typeof d.defaultModel === "string" && d.defaultModel ? d.defaultModel : null,
+        want: Array.isArray(d.want) ? d.want.filter((x) => typeof x === "string").slice(0, 8) : [],
         // Contas que este serviço pode usar (Contas → Serviços permitidos), em ordem; [] = nenhuma.
         allowedAccounts: access.allowedAccountsList(st, { id: d.id }),
       };
@@ -802,12 +805,27 @@ function createWeb(deps) {
     return hasOwn(devs, id) && isObj(devs[id]) ? devs[id] : null;
   }
 
-  /** PATCH /web/api/devices/:id { name } → renomeia o serviço (1 a 40 caracteres, sem caracteres de controle). */
+  /**
+   * PATCH /web/api/devices/:id { name } → renomeia o serviço (1 a 60 caracteres, sem caracteres de controle).
+   * PATCH /web/api/devices/:id { model } → o modelo fixo do serviço (2.9.0): o ID de um modelo, ou null = automático.
+   */
   async function patchDevice({ params, body, sess, me }) {
     const id = params[0];
     const dev = deviceById(id);
     if (!dev) throw new HttpError(404, "not_found", "serviço não encontrado");
-    if (!hasOwn(body, "name")) throw bad('envie { "name": "novo nome" }');
+    if (hasOwn(body, "model") && !hasOwn(body, "name")) {
+      if (body.model !== null && typeof body.model !== "string") throw bad("model precisa ser texto ou null");
+      let r;
+      try {
+        r = await engine.setDeviceModel(id, body.model === null ? null : body.model.slice(0, 100), `pelo painel (${me})`);
+      } catch (e) {
+        if (e && e.code === "invalid") throw bad(String(e.message || "modelo inválido").slice(0, 200));
+        throw e;
+      }
+      if (r.changed) log.info(`[painel] modelo do serviço ${id} ${r.model ? `fixado em ${r.model}` : "voltou ao automático"} (${me})`);
+      return done(sess, { id, model: r.model });
+    }
+    if (!hasOwn(body, "name")) throw bad('envie { "name": "novo nome" } ou { "model": "claude-fable-5-2" | null }');
     if (typeof body.name !== "string") throw bad("name precisa ser texto");
     const name = body.name.trim();
     const len = [...name].length;

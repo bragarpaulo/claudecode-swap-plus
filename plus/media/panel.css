@@ -235,6 +235,19 @@ details.more > summary:focus-visible { outline-offset: -1px; }
 .check input { margin: 3px 0 0; flex: none; }
 .alertrow .check { margin: 2px 0; }
 .indent { margin: 0 0 8px 24px; }
+.modelrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; }
+select {
+  font: inherit;
+  min-width: 220px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-dropdown-border, var(--line));
+  border-radius: 4px;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  cursor: pointer;
+}
+select:disabled { opacity: 0.5; cursor: default; }
 .warntext { color: var(--warntext); }
 
 /* ---------- rodapé: o painel do Swap */

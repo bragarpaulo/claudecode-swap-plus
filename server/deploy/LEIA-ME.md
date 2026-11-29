@@ -170,6 +170,13 @@ docker logs --tail 20 swap-plus                            # "[início] Swap Plu
   simulação mostra o diff).
 - Código novo sem versão nova no `server.js`: use outra etiqueta, `instalar.sh --apply --versao 2.0.0-2`, e ponha essa
   etiqueta no `SWAP_PLUS_VERSAO`.
+- **Versão menor que a que está no ar é recusada** pelo `instalar.sh` (2.9.0). Quase sempre quer dizer que o código em
+  `/opt/swap-plus/app` está atrasado: mande o código atual antes. Em 29/11/2026 uma imagem `2.6.1`, montada sobre código
+  antigo, ficou 24 minutos no lugar da 2.8.0 e o servidor deixou de escolher a conta pelo modelo de cada serviço. Para
+  voltar de propósito a uma versão anterior: `instalar.sh --apply --rebaixar`. O servidor também anota no histórico
+  quando a versão muda (`Servidor atualizado…` ou `Servidor VOLTOU da versão X para a Y`).
+- A simulação do `portainer_stack_update.py` mostra o valor de `SWAP_PLUS_VERSAO` que está lá e o que vai entrar:
+  confira que o novo é **maior**.
 - O container fica fora do ar por alguns segundos. Os serviços tentam de novo no próximo contato (30 s). Ao parar,
   o servidor termina de gravar o cofre (a stack dá 75 s para isso).
 - Desde a 2.5.3, nos 5 minutos depois da subida o painel mostra como **aguardando contato · o servidor reiniciou há

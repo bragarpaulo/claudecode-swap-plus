@@ -128,6 +128,7 @@
   const ownTimers = new Map(); // "n:campo" → espera para salvar
   const devChoice = new Map(); // id do serviço → opção escolhida em "Trocar para"
   const devRename = new Map(); // id do serviço → nome sendo digitado (renomear aberto)
+  const devModel = new Map(); // id do serviço → modelo escolhido em "Modelo deste serviço" e ainda não salvo ("" = automático)
   const pending = new Set(); // vistas que esperam o foco sair para redesenhar
   const drawerOpener = new Map(); // id do painel lateral → elemento que o abriu (o foco volta para ele)
 
@@ -1971,6 +1972,7 @@
       acc && acc.alias,
       acc && acc.email,
       acc && isDead(acc) ? "login morto" : null,
+      d.model ? `modelo fixo ${modelShort(d.model)}` : null,
     ];
   }
 
@@ -1983,6 +1985,7 @@
     const list = [...devices()].sort(byPresence);
     for (const id of [...devChoice.keys()]) if (!list.some((d) => d.id === id)) devChoice.delete(id);
     for (const id of [...devRename.keys()]) if (!list.some((d) => d.id === id)) devRename.delete(id);
+    for (const id of [...devModel.keys()]) if (!list.some((d) => d.id === id)) devModel.delete(id);
     for (const id of [...svcExpanded]) if (!list.some((d) => d.id === id)) svcExpanded.delete(id);
     if (!list.length) {
       paintSearch("computadores", 0, 0);
@@ -2041,7 +2044,7 @@
         onclick: () => setServiceOpen(d.id, !svcExpanded.has(d.id)),
       },
       h("span", { class: "chev", "aria-hidden": "true" }),
-      h("span", { class: "rid" }, title, h("span", { class: "email", text: `${platformLabel(d.platform)} · ${devWho(d)}` })),
+      h("span", { class: "rid" }, title, h("span", { class: "email", text: `${platformLabel(d.platform)} · ${devWho(d)}${d.model ? ` · modelo fixo: ${modelShort(d.model)}` : ""}` })),
       use,
       h("span", { class: "rseen" }, seen)
     );
@@ -2121,6 +2124,32 @@
       : null;
     if (hint) sel.setAttribute("aria-describedby", id("selHint"));
 
+    // --- modelo fixo deste serviço (2.9.0): com ele, o serviço só vai para conta que tem esse modelo
+    const fixed = d.model ? String(d.model) : "";
+    const mlist = catalog().list.map((m) => ({ id: String(m.id), name: String(m.name || m.id) }));
+    // Modelo gravado que saiu do catálogo continua aparecendo (com o ID), para não trocar sem a pessoa ver.
+    if (fixed && !mlist.some((m) => m.id === fixed)) mlist.push({ id: fixed, name: `${fixed} (fora da lista)` });
+    const msel = h("select", { id: id("model"), "data-k": id("model"), "aria-describedby": id("modelHint") });
+    msel.append(h("option", { value: "", text: "Automático (o modelo que ele estiver usando)" }), ...mlist.map((m) => h("option", { value: m.id, text: m.name })));
+    const picked = devModel.has(d.id) ? devModel.get(d.id) : fixed;
+    msel.value = [...msel.options].some((o) => o.value === picked) ? picked : fixed;
+    msel.addEventListener("change", () => {
+      if (msel.value === fixed) devModel.delete(d.id);
+      else devModel.set(d.id, msel.value);
+    });
+    const msave = h("button", { type: "button", class: "secondary", "data-k": id("msave"), text: "Salvar modelo", "aria-label": `Salvar o modelo de ${name}` });
+    msave.addEventListener("click", () => saveDeviceModel(d, msel.value, msave));
+    const want = Array.isArray(d.want) ? d.want.map(String) : [];
+    const mhint = h("small", {
+      class: "hint",
+      id: id("modelHint"),
+      text: fixed
+        ? `Fixo: este serviço só vai para conta que tem o ${modelShort(fixed)}, e o Swap não troca o modelo dele sozinho.`
+        : want.length
+          ? `Automático: agora o servidor escolhe a conta dele pelo ${want.join(" e ")} (o que ele usou por último).`
+          : "Automático: o servidor escolhe a conta pelo modelo que este serviço usar.",
+    });
+
     const off = h("button", { type: "button", class: "danger subtle small", "data-k": id("del"), text: "Desconectar", "aria-label": `Desconectar ${name}` });
     off.addEventListener("click", () => disconnectDevice(d, off));
 
@@ -2145,7 +2174,8 @@
             h("dt", { text: "Contato" }),
             h("dd", { class: pr.p === "active" ? "oktext" : null, text: presenceText(d) })
           ),
-          h("div", { class: "dctl" }, h("label", { for: id("sel"), text: "Trocar para" }), h("div", { class: "row gap wrap" }, sel, go), hint)
+          h("div", { class: "dctl" }, h("label", { for: id("sel"), text: "Trocar para" }), h("div", { class: "row gap wrap" }, sel, go), hint),
+          h("div", { class: "dctl" }, h("label", { for: id("model"), text: "Modelo deste serviço" }), h("div", { class: "row gap wrap" }, msel, msave), mhint)
         ),
         h("div", { class: "tsec" }, h("p", { class: "tlabel", text: "Conta Claude agora" }), accBox),
         h("div", { class: "afoot" }, renaming ? null : ren, off)
@@ -2223,6 +2253,15 @@
     });
   }
 
+  /** "Modelo deste serviço": "" = automático; senão o ID do modelo. O servidor troca a conta na hora se a de agora não tem o modelo. */
+  function saveDeviceModel(d, value, btn) {
+    const name = d.name || "o serviço";
+    act(btn, () => api("PATCH", `/web/api/devices/${encodeURIComponent(d.id)}`, { model: value || null }), {
+      before: () => devModel.delete(d.id),
+      ok: value ? `${name}: modelo fixado em ${modelShort(value)}. Ele só vai para conta que tem esse modelo.` : `${name}: modelo no automático.`,
+    });
+  }
+
   async function disconnectDevice(d, btn) {
     const name = d.name || "este serviço";
     const ok = await confirmBox({
@@ -2235,6 +2274,7 @@
       before: () => {
         devChoice.delete(d.id);
         devRename.delete(d.id);
+        devModel.delete(d.id);
         svcExpanded.delete(d.id);
       },
       ok: `${name} desconectado.`,

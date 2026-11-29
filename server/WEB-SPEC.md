@@ -164,6 +164,7 @@ state.defaults = { newAccessAccounts: null | [n...] }   // contas destinadas a u
 | `PUT /web/api/access/:email` `{ accounts?, profileId? }` | edita acesso |
 | `DELETE /web/api/allowed/:email` | remove acesso (como hoje; admin → 409) |
 | `PATCH /web/api/devices/:id` `{ name }` | renomeia computador (2.8.0: 1 a 60 caracteres, como no pareamento; nome de outro serviço → 409 `name_taken`) |
+| `PATCH /web/api/devices/:id` `{ model }` (2.9.0) | modelo fixo do serviço: o ID de um modelo ou `null` (automático) → `engine.setDeviceModel`; ID inválido → 400. Cada serviço do PanelState ganha `model`, `defaultModel` e `want` (ver `GET /v1/devices` na SPEC). Na tela: Serviços › cartão do serviço › “Modelo deste serviço” |
 PanelState ganha: `ruleProfiles: [ { id, name, rules, usedBy: [email] } ]`, `access: [ { email, admin, accounts, profileId, devices: [id] } ]`,
 `defaults: { rules, autoSwitch, newAccessAccounts }`; cada computador ganha `email` do acesso e `profileId` efetivo.
 

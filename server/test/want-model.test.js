@@ -330,3 +330,120 @@ test("limite batido “limite do Fable” (a conversa parou no Fable): só conta
   // Limite da sessão: sai mesmo para a sem Fable, se não houver outra.
   assert.equal(run(accounts, { want: ["Fable"], limitHit: "limite da sessão de 5h" }).to, 4);
 });
+
+// ------------------------------------------------------------------ modelo fixo do serviço (2.9.0)
+//
+// O caso de 29/11/2026 01:44: o painel estava com o preferido = Opus 5.5 e o servidor levou o NoteWin (que usava o
+// Fable) junto com o grupo para a conta 14, sem Fable: "a cota semanal dela zera amanhã 12:00 com 100% sobrando".
+// Com o modelo do serviço FIXO, a escolha da conta não depende do que os batimentos contam.
+
+test("modelo fixo: serviço sem nenhum sinal de uso (nem batimento com modelos, nem padrão) — o grupo não vai para conta sem Fable", async (t) => {
+  const ctx = setup(t);
+  const { engine } = ctx;
+  await ownerRules(engine);
+  addAccount(ctx, 17, { fable: 49, weekly: 59, weeklyResetIn: 3 * DAY });
+  addAccount(ctx, 14, { fable: null, weekly: 0, weeklyResetIn: 1.3 * DAY });
+  const win = addDevice(ctx, "win", 17);
+  const hermes = addDevice(ctx, "hermes", 17);
+  // Sem o modelo fixo e sem sinal de uso: é o que aconteceu (vai para a 14).
+  engine.decideAll();
+  assert.equal(win.assigned, 14);
+  win.assigned = hermes.assigned = 17;
+  win.lastSwitchAt = hermes.lastSwitchAt = 0;
+  // Com o modelo fixo no NoteWin: fica.
+  const r = await engine.setDeviceModel("win", "claude-fable-5-2", "pelo painel (dono@x.com)");
+  assert.deepEqual(r, { model: "claude-fable-5-2", changed: true });
+  assert.deepEqual(engine.wantOf([win]), ["Fable"]);
+  engine.decideAll();
+  assert.equal(win.assigned, 17);
+  assert.equal(hermes.assigned, 17, "juntos: o grupo fica com ele");
+  assert.match(ctx.store.state.history.find((h) => /fixado/.test(h.text)).text, /^Modelo de PC win fixado em Fable 5\.2 pelo painel \(dono@x\.com\)$/);
+  // O estado do serviço e a lista mostram o modelo fixo e o que o servidor considera.
+  assert.equal(engine.stateFor("win").device.model, "claude-fable-5-2");
+  assert.ok(engine.stateFor("win").features.includes("device_model"));
+  const row = engine.devicesList(null).find((d) => d.id === "win");
+  assert.deepEqual([row.model, row.want], ["claude-fable-5-2", ["Fable"]]);
+  assert.deepEqual(engine.devicesList(null).find((d) => d.id === "hermes").want, []);
+  // Vale sem prazo: 3 dias parado e continua (o uso visto nas conversas vence em 12 h).
+  ctx.clock.t += 3 * DAY;
+  assert.deepEqual(engine.wantOf([win]), ["Fable"]);
+});
+
+test("modelo fixo: fixar com o serviço numa conta sem o modelo troca na hora; inválido é recusado; null volta ao automático", async (t) => {
+  const ctx = setup(t);
+  const { engine } = ctx;
+  await ownerRules(engine);
+  addAccount(ctx, 4, { fable: null, weekly: 36, weeklyResetIn: 2 * DAY });
+  addAccount(ctx, 18, { fable: 5, weekly: 9, weeklyResetIn: 5 * DAY });
+  const win = addDevice(ctx, "win", 4, { lastSwitchAt: START - MIN });
+  await engine.setDeviceModel("win", "CLAUDE-FABLE-5-2");
+  assert.equal(win.model, "claude-fable-5-2", "guardado em minúsculas");
+  assert.equal(win.assigned, 18, "a conta 4 não tem o Fable");
+  // O mesmo valor de novo: nada muda, nada no histórico.
+  const n = ctx.store.state.history.length;
+  assert.deepEqual(await engine.setDeviceModel("win", "claude-fable-5-2"), { model: "claude-fable-5-2", changed: false });
+  assert.equal(ctx.store.state.history.length, n);
+  for (const ruim of ["fable", "gpt-4", "claude-", 5, {}, "claude-fable 5"]) {
+    await assert.rejects(() => engine.setDeviceModel("win", ruim), (e) => e.code === "invalid", JSON.stringify(ruim));
+  }
+  assert.equal(win.model, "claude-fable-5-2");
+  // Automático de novo: sem sinal de uso, deixa de exigir o Fable.
+  assert.deepEqual(await engine.setDeviceModel("win", null), { model: null, changed: true });
+  assert.equal(win.model, undefined);
+  assert.deepEqual(engine.wantOf([win]), []);
+  assert.equal(engine.stateFor("win").device.model, null);
+  assert.match(ctx.store.state.history[0].text, /^Modelo de PC win voltou ao automático$/);
+});
+
+test("modelo fixo: serviço parado não decide na hora (decide quando voltar); o modelo fixo se soma ao que ele usa", async (t) => {
+  const ctx = setup(t);
+  const { engine, clock } = ctx;
+  await ownerRules(engine);
+  addAccount(ctx, 4, { fable: null });
+  addAccount(ctx, 18, { fable: 5 });
+  const win = addDevice(ctx, "win", 4);
+  clock.t += 20 * MIN; // parado
+  for (const n of [4, 18]) ctx.store.state.accounts[String(n)].usageFetchedAt = ctx.store.state.accounts[String(n)].lastGoodAt = clock.t;
+  await engine.setDeviceModel("win", "claude-fable-5-2");
+  assert.equal(win.assigned, 4, "parado: fica onde está");
+  await engine.heartbeat("win", { models: ["claude-opus-5-5"] });
+  assert.equal(win.assigned, 18, "voltou: vai para a conta com o modelo dele");
+  assert.deepEqual(engine.wantOf([win]), ["Fable", "Opus"], "o fixo primeiro");
+});
+
+// ------------------------------------------------------------------ a versão do servidor no histórico (2.9.0)
+//
+// 29/11/2026 01:44: o stack foi levado da 2.8.0 para uma imagem "2.6.1" montada sobre código antigo (sem a escolha da
+// conta pelo modelo). Três segundos depois de subir, ela mandou o grupo para a conta 14, sem Fable. Ninguém viu a
+// versão voltar: não ficava registrado em lugar nenhum.
+
+test("versão: start() anota no histórico a atualização — e alerta quando o servidor VOLTA para uma versão menor", (t) => {
+  const novo = (version, store) => {
+    const clock = { t: START };
+    const put = () => {};
+    const e = new Engine({ store, anthropic: {}, now: () => clock.t, log: { info: put, warn: put, error: put, log: put }, env: { REFRESH_AHEAD_MIN: "120" }, version });
+    e.start();
+    e.stop();
+    return e;
+  };
+  const ctx = setup(t);
+  const { store } = ctx;
+  const textos = () => store.state.history.map((h) => `${h.kind}: ${h.text}`);
+  // Cofre sem a marca (servidor anterior à 2.9.0, ou cofre novo): só anota a versão.
+  novo("2.9.0", store);
+  assert.equal(store.state.serverVersion, "2.9.0");
+  assert.deepEqual(textos(), []);
+  // A mesma versão de novo (reinício): nada.
+  novo("2.9.0", store);
+  assert.deepEqual(textos(), []);
+  // Atualização.
+  novo("2.10.0", store);
+  assert.deepEqual(textos(), ["info: Servidor atualizado da versão 2.9.0 para a 2.10.0"]);
+  // Volta para uma versão menor: alerta (2.9.1 < 2.10.0, comparando número a número).
+  novo("2.9.1", store);
+  assert.equal(textos()[0], "alert: Servidor VOLTOU da versão 2.10.0 para a 2.9.1: o que a 2.10.0 fazia a mais deixa de valer até ela voltar");
+  assert.equal(store.state.serverVersion, "2.9.1");
+  // Outra imagem do mesmo código ("-2") não é volta.
+  novo("2.9.1-2", store);
+  assert.equal(textos()[0], "info: Servidor atualizado da versão 2.9.1 para a 2.9.1-2");
+});

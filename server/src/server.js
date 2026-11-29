@@ -49,7 +49,7 @@ const { createWeb, webReplacer, uaSummary } = require("./web");
 const access = require("./access");
 const { cortar, nomeEmUso, NOME_EM_USO_MSG } = require("./nomes");
 
-const VERSION = "2.8.1";
+const VERSION = "2.9.0";
 const MAX_BODY = 256 * 1024; // corpo máximo aceito
 const HARD_BODY = MAX_BODY * 4; // acima disso nem lê o resto: responde 413 e fecha
 const PAIR_TTL_MS = 10 * 60 * 1000;
@@ -663,6 +663,9 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
     lastSeen: d.lastSeen ?? null,
     assigned: d.assigned ?? null,
     current: !!meId && d.id === meId,
+    model: (typeof d.model === "string" && d.model) || null, // o modelo fixo do serviço (2.9.0); null = automático
+    defaultModel: (typeof d.defaultModel === "string" && d.defaultModel) || null, // o padrão do Claude Code dele
+    want: typeof engine.wantOf === "function" ? engine.wantOf([d]) : [], // o que o servidor considera ao escolher a conta
   });
 
   const devicesList = (meId) =>
@@ -1440,6 +1443,22 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
     return n;
   }
 
+  /**
+   * PUT /v1/device/model { model } → o modelo fixo DESTE serviço (2.9.0): o ID de um modelo ("claude-fable-5-2") ou
+   * null (automático). Com ele, o serviço só vai para conta que tem esse modelo. → o estado, como /v1/state.
+   */
+  async function putDeviceModel({ device, body }) {
+    if (!hasOwn(body, "model")) throw bad('envie { "model": "claude-fable-5-2" } ou { "model": null } (automático)');
+    if (body.model !== null && typeof body.model !== "string") throw bad("model precisa ser texto ou null");
+    try {
+      await engine.setDeviceModel(device.id, body.model === null ? null : cleanText(body.model, 100), "pelo próprio serviço");
+    } catch (e) {
+      if (e && e.code === "invalid") throw bad(String(e.message || "modelo inválido").slice(0, 200));
+      throw e;
+    }
+    return stateOf(device);
+  }
+
   async function switchAccount({ device, body }) {
     await engine.switchDevice(device.id, parseSwitchNumber(body.number), "manual");
     return stateOf(device);
@@ -1539,6 +1558,7 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
     { m: "PATCH", p: /^\/v1\/accounts\/(\d{1,6})$/, auth: true, body: true, fn: patchAccount },
     { m: "DELETE", p: /^\/v1\/accounts\/(\d{1,6})$/, auth: true, fn: deleteAccount },
     { m: "PUT", p: /^\/v1\/rules$/, auth: true, body: true, fn: putRules },
+    { m: "PUT", p: /^\/v1\/device\/model$/, auth: true, body: true, fn: putDeviceModel },
     { m: "GET", p: /^\/v1\/devices$/, auth: true, fn: ({ device }) => devicesList(device.id) },
     {
       m: "DELETE",
@@ -1693,6 +1713,25 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
         }
         log.info("[regras] alteradas pelo admin (linha de comando)");
         return { ok: true, rules: engine.rulesEffective(), autoSwitch: state().autoSwitch !== false };
+      },
+    },
+    {
+      // Modelo fixo de um serviço (2.9.0), pela linha de comando: { model: "claude-fable-5-2" | null }.
+      m: "PUT",
+      p: /^\/admin\/devices\/([A-Za-z0-9_-]{1,64})\/model$/,
+      body: true,
+      fn: async ({ params, body }) => {
+        if (!hasOwn(state().devices, params[0])) throw new HttpError(404, "not_found", "serviço não encontrado");
+        if (!hasOwn(body, "model") || (body.model !== null && typeof body.model !== "string")) throw bad('envie { "model": "claude-fable-5-2" } ou { "model": null } (automático)');
+        let r;
+        try {
+          r = await engine.setDeviceModel(params[0], body.model === null ? null : cleanText(body.model, 100), "pela linha de comando do servidor");
+        } catch (e) {
+          if (e && e.code === "invalid") throw bad(String(e.message || "modelo inválido").slice(0, 200));
+          throw e;
+        }
+        const d = state().devices[params[0]];
+        return { ok: true, id: params[0], model: r.model, changed: !!r.changed, assigned: d && d.assigned != null ? d.assigned : null };
       },
     },
   ];

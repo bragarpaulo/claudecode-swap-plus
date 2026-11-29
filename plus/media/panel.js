@@ -167,6 +167,19 @@
       // Retomada automática: ligada? o gancho está no Claude Code? e o erro, se não deu para pôr.
       resume: isObj(m.resume) ? { on: m.resume.on === true, installed: m.resume.installed === true, error: str(m.resume.error) } : null,
       updates: isObj(m.updates) ? m.updates : null,
+      // Modelo deste computador (3.7.0): o fixo (ou null = automático), o que dá para escolher e o que o servidor considera.
+      deviceModel: isObj(m.deviceModel)
+        ? {
+            supported: m.deviceModel.supported === true,
+            value: str(m.deviceModel.value) || null,
+            label: str(m.deviceModel.label),
+            options: arr(m.deviceModel.options)
+              .filter(isObj)
+              .map((o) => ({ id: str(o.id), label: str(o.label) }))
+              .filter((o) => o.id),
+            want: arr(m.deviceModel.want).map(str).filter(Boolean),
+          }
+        : null,
       server: {
         status: str(sv.status),
         statusText: str(sv.statusText),
@@ -723,6 +736,46 @@
     }
   }
 
+  /**
+   * "Modelo deste computador" (3.7.0): automático, ou um modelo fixo. Quem guarda é o servidor (2.9.0+); com servidor
+   * antigo ou sem conexão, a lista fica parada e a nota diz por quê.
+   */
+  function renderDeviceModel() {
+    const sel = $("devModel");
+    const note = $("devModelNote");
+    if (!sel) return;
+    const dm = isObj(S.deviceModel) ? S.deviceModel : null;
+    const ok = !!dm && dm.supported === true;
+    const real = dm && typeof dm.value === "string" ? dm.value : "";
+    const want = shown("devModel", real);
+    const opts = [{ id: "", label: "Automático (o modelo que estiver em uso)" }];
+    for (const o of dm && Array.isArray(dm.options) ? dm.options : []) {
+      if (isObj(o) && typeof o.id === "string" && o.id && !opts.some((x) => x.id === o.id)) opts.push({ id: o.id, label: str(o.label) || o.id });
+    }
+    const key = JSON.stringify([opts, want, ok]);
+    if (sel.getAttribute("data-key") !== key && document.activeElement !== sel) {
+      sel.replaceChildren(
+        ...opts.map((o) => {
+          const el = document.createElement("option");
+          el.value = o.id;
+          el.textContent = o.label;
+          return el;
+        })
+      );
+      sel.value = opts.some((o) => o.id === want) ? want : "";
+      sel.setAttribute("data-key", key);
+    }
+    sel.disabled = !ok;
+    if (note) {
+      const uses = dm && Array.isArray(dm.want) && dm.want.length ? dm.want.join(" e ") : "";
+      note.textContent = !dm || !ok
+        ? "Para escolher o modelo deste computador é preciso estar conectado a um servidor Swap Plus 2.9.0 ou mais novo."
+        : real
+          ? `Fixo em ${str(dm.label) || real}: o servidor só manda este computador para conta que tem esse modelo, e o Swap Plus mantém o modelo padrão do Claude Code nele (as conversas novas abrem nele). Dá para mudar também no painel, em Serviços.`
+          : `Automático: o servidor escolhe a conta pelo modelo em uso aqui${uses ? ` (agora: ${uses})` : ""}. Escolha um modelo para ele valer sempre neste computador.`;
+    }
+  }
+
   const REASONS = { open: "ao abrir o VS Code", close: "ao fechar o VS Code", periodic: "verificação periódica", manual: "manual" };
 
   function newer(a, b) {
@@ -782,6 +835,7 @@
     ["a conta em uso", renderAccounts],
     ["os avisos", renderAlerts],
     ["a exibição", renderUi],
+    ["o modelo deste computador", renderDeviceModel],
     ["as atualizações", renderUpdates],
     ["o rodapé", renderFoot],
   ];
@@ -891,6 +945,16 @@
         if (!S || o.box.disabled) return;
         pendSet(`ui:${o.key}`, o.box.checked, SETTING_HOLD_MS);
         send({ type: "ui", key: o.key, value: o.box.checked });
+        scheduleRecheck();
+      });
+    }
+
+    const devModelSel = $("devModel");
+    if (devModelSel) {
+      devModelSel.addEventListener("change", () => {
+        if (!S || devModelSel.disabled) return;
+        pendSet("devModel", devModelSel.value, SETTING_HOLD_MS * 2);
+        send({ type: "deviceModel", model: devModelSel.value || null });
         scheduleRecheck();
       });
     }

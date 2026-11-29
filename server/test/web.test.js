@@ -160,6 +160,15 @@ class FakeEngine {
     d.assigned = to;
     return { switched: from !== to, from, to, text: `Troca manual para a conta ${to}` };
   }
+  async setDeviceModel(deviceId, model, by) {
+    this.rec("setDeviceModel", deviceId, model, by);
+    if (model === "ruim") throw Object.assign(new Error("modelo inválido: use o ID da Anthropic"), { code: "invalid" });
+    const d = this.st.devices[deviceId];
+    const changed = (d.model || null) !== (model || null);
+    if (model) d.model = model;
+    else delete d.model;
+    return { model: model || null, changed };
+  }
   async setAccountDevices(number, devices) {
     this.rec("setAccountDevices", number, devices);
     const value = access.setAccountDevices(this.st, number, devices); // lança .code "not_found" / "invalid"
@@ -881,14 +890,18 @@ test("painel: cada rota chama o engine certo; PanelState no formato da WEB-SPEC;
       "assigned",
       "connected",
       "createdAt",
+      "defaultModel",
       "googleEmail",
       "id",
       "lastContact",
       "lastSeen",
+      "model",
       "name",
       "platform",
       "presence",
+      "want",
     ]);
+    assert.deepEqual([d.model, d.defaultModel, d.want], [null, null, []], "sem modelo fixo: automático");
     assert.deepEqual(d.allowedAccounts, [1, 2, 3], "sem restrição: todas as contas");
   }
   assert.ok(st.accounts.every((a) => a.devices === null), "sem restrição: todos os serviços");
@@ -2256,6 +2269,27 @@ test("painel de verdade (server/web), 2.6.0: “Modelo preferido” e “Modelo 
 });
 
 // ---------------------------------------------------------------------------
+test("2.9.0 painel: modelo fixo do serviço (PATCH /web/api/devices/:id { model }) → setDeviceModel; null = automático", async (t) => {
+  const ctx = await setup(t);
+  const T = ctx.clock.t;
+  ctx.store.state.devices = { d2: dispositivo("d2", "NoteWin", T) };
+  const { s } = await webLogin(ctx, ADMIN);
+  let r = await call(ctx, "PATCH", "/web/api/devices/d2", { s, body: { model: "claude-fable-5-2" } });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([r.json.ok, r.json.id, r.json.model], [true, "d2", "claude-fable-5-2"]);
+  assert.deepEqual(ctx.engine.last("setDeviceModel").args, ["d2", "claude-fable-5-2", `pelo painel (${ADMIN})`]);
+  assert.equal(ctx.store.state.devices.d2.name, "NoteWin", "o nome não muda");
+  r = await call(ctx, "PATCH", "/web/api/devices/d2", { s, body: { model: null } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.model, null);
+  for (const model of [5, ["x"], "ruim"]) {
+    r = await call(ctx, "PATCH", "/web/api/devices/d2", { s, body: { model } });
+    assert.equal(r.status, 400, JSON.stringify(model));
+  }
+  r = await call(ctx, "PATCH", "/web/api/devices/nao-existe", { s, body: { model: null } });
+  assert.equal(r.status, 404);
+});
+
 // 2.8.0: nome único ao renomear; arquivos do painel com gzip, ETag e 304
 // ---------------------------------------------------------------------------
 

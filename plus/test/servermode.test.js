@@ -175,6 +175,7 @@ function criarServidorFalso() {
     f.rules = {}; // regras do servidor (o que faltar vale o padrão do rules.js)
     f.features = undefined; // servidor 2.7.0+: ["want_model", "model_missing"] (sem: servidor antigo)
     f.modelBlock = null; // servidor 2.7.0+: nenhuma conta tem o modelo deste computador
+    f.deviceModel = null; // servidor 2.9.0+ ("device_model"): o modelo fixo deste serviço
     f.takenNames = new Set(); // servidor 2.8.0+: nomes (em minúsculas) já usados por outro serviço → 409 name_taken
   };
   f.reset();
@@ -210,6 +211,7 @@ function criarServidorFalso() {
       lastSwitchAt: 0,
       ...(f.canUpload === undefined ? {} : { canUploadLogins: f.canUpload }),
       ...(f.features ? { modelBlock: f.modelBlock } : {}),
+      ...(f.features && f.features.includes("device_model") ? { model: f.deviceModel, want: f.deviceModel ? ["Fable"] : [] } : {}),
     },
     ...(f.features ? { features: f.features } : {}),
     list: { schemaVersion: 1, activeAccountNumber: f.assigned, accounts: f.accounts.map(publicAccount) },
@@ -322,6 +324,9 @@ function criarServidorFalso() {
           f.history = [{ ts: new Date().toISOString(), kind: "switch", text: t, device: devId }, ...f.history];
           return send(200, { switched: true, text: t, state: f.stateFor(devId) });
         }
+        case "PUT /v1/device/model":
+          f.deviceModel = body && typeof body.model === "string" ? body.model : null;
+          return send(200, f.stateFor(devId));
         case "PUT /v1/rules":
           if (body && typeof body.autoSwitch === "boolean") f.autoSwitch = body.autoSwitch;
           return send(200, f.stateFor(devId));
@@ -2041,6 +2046,226 @@ test("8i. servidor 2.7.0: “requires usage credits” vai ao servidor (model_mi
   assert.equal(lerSettings().model, "fable");
   resetUi();
   fake.modelBlock = null;
+});
+
+test("8j. o caso de 29/11/2026 01:44: padrão no Fable e o computador cai numa conta sem Fable — o padrão NÃO muda e o Swap pede outra conta", { timeout: T_MAX }, async () => {
+  // Painel como estava: preferido = Opus 5.5, secundário = Fable 5.2, "trocar de conta". O NoteWin com o padrão no Fable.
+  const REGRAS = { onModelLimit: "switchAccount", modelPct: 95, marginPct: 5, preferModel: "Opus", primaryModel: "claude-opus-5-5", primaryEffort: "high", secondaryModel: "claude-fable-5-2", secondaryEffort: "high" };
+  await prepararServidor();
+  T.resetAbsentAsk();
+  escreverSettings({ model: "fable" });
+  fake.features = ["want_model", "model_missing"];
+  fake.rules = { ...REGRAS };
+  fake.fable = { 1: 30, 2: 10 };
+  await ciclo();
+  await sleep(100);
+  assert.equal(lerSettings().model, "fable");
+  // A conta em uso (1) deixa de ter o Fable (o servidor levou o computador para uma conta sem ele).
+  fake.fable = { 2: 10 };
+  const mark = fake.calls.length;
+  const n0 = notes.length;
+  await ciclo();
+  await waitFor(() => lerLogin().claudeAiOauth.accessToken === acessoServidor(2, 1), 5000, "a conta 2 (com Fable) gravada");
+  const ev = fake.since(mark).filter(isEvents);
+  assert.equal(ev.length, 1, "um pedido ao servidor, sem esperar a conversa parar");
+  assert.deepEqual(ev[0].body, { kind: "model_missing", model: "claude-fable-5-2" });
+  assert.equal(lerSettings().model, "fable", "o modelo padrão não é mexido");
+  assert.equal(lerMarcador(), null);
+  assert.equal(notes.slice(n0).filter((n) => /modelo padrão do Claude Code passou/.test(n.message)).length, 0);
+  // Já na conta 2 (tem Fable): mais nada é pedido.
+  await ciclo();
+  await sleep(100);
+  assert.equal(fake.since(mark).filter(isEvents).length, 1);
+});
+
+test("8k. modelo fixo deste computador (3.7.0): o padrão do Claude Code fica nele e o Swap não troca de modelo sozinho", { timeout: T_MAX }, async () => {
+  const FEATS = ["want_model", "model_missing", "device_model"];
+  // Painel com o preferido no Fable e a regra "mesma conta" (a que trocaria o MODELO quando o Fable acaba).
+  const REGRAS = { onModelLimit: "sameAccount", modelPct: 95, marginPct: 5, preferModel: "Fable", primaryModel: "claude-fable-5-2", secondaryModel: "claude-opus-5-5" };
+
+  // a) algo tirou o padrão do Fable (o aviso do Claude Code regrava o padrão): volta sozinho
+  await prepararServidor();
+  T.resetAbsentAsk();
+  T.clearModelMarker();
+  escreverSettings({ model: "claude-opus-5-5", theme: "dark" });
+  fake.features = FEATS;
+  fake.rules = { ...REGRAS };
+  fake.fable = { 1: 30, 2: 10 };
+  fake.deviceModel = "claude-fable-5-2";
+  let n0 = notes.length;
+  await ciclo();
+  await waitFor(() => lerSettings().model === "claude-fable-5-2", 3000, "o padrão voltar para o modelo deste computador");
+  assert.equal(lerSettings().theme, "dark", "o resto do arquivo fica");
+  assert.equal(T.deviceModel(), "claude-fable-5-2");
+  assert.ok(notes.slice(n0).some((n) => /voltou para Fable 5\.2, o modelo deste computador/.test(n.message)), "avisa");
+  assert.equal(T.buildPayload().deviceModel.value, "claude-fable-5-2");
+  assert.equal(T.buildPayload().deviceModel.supported, true);
+
+  // b) padrão "fable" (o apelido da mesma família): não é regravado
+  escreverSettings({ model: "fable" });
+  await ciclo();
+  await sleep(100);
+  assert.equal(lerSettings().model, "fable");
+
+  // c) o Fable chega na linha na conta em uso, regra "mesma conta": sem o modelo fixo o padrão iria para o Opus 5.5
+  fake.fable = { 1: 97, 2: 10 };
+  n0 = notes.length;
+  await ciclo();
+  await sleep(150);
+  assert.equal(lerSettings().model, "fable", "com o modelo fixo, o padrão não muda sozinho");
+  assert.equal(lerMarcador(), null);
+
+  // d) o Fable ACABA (erro na conversa): pede outra conta ao servidor, não troca o modelo
+  await limparLimite();
+  let mark = fake.calls.length;
+  let tr = escreverTranscricao("fixo-27", "c.jsonl", [linhaConversa("claude-fable-5-2"), linhaLimite(LIMITE_FABLE)]);
+  try {
+    await T.checkLimitErrors();
+    await waitFor(() => lerLogin().claudeAiOauth.accessToken === acessoServidor(2, 1), 5000, "a conta 2 gravada");
+    assert.equal(fake.since(mark).filter(isEvents).length, 1);
+    assert.equal(lerSettings().model, "fable");
+  } finally {
+    fs.rmSync(tr, { force: true });
+  }
+
+  // e) a tela muda o modelo deste computador: vai ao servidor e o padrão acompanha
+  mark = fake.calls.length;
+  await T.handleMessage({ type: "deviceModel", model: "claude-opus-5-5" });
+  const put = fake.since(mark).find((c) => c.method === "PUT" && c.path === "/v1/device/model");
+  assert.ok(put, "PUT /v1/device/model");
+  assert.deepEqual(put.body, { model: "claude-opus-5-5" });
+  await waitFor(() => lerSettings().model === "claude-opus-5-5", 3000, "o padrão seguir o modelo novo");
+  // …e de volta ao automático: nada mais é imposto
+  await T.handleMessage({ type: "deviceModel", model: null });
+  assert.equal(T.deviceModel(), null);
+  escreverSettings({ model: "sonnet" });
+  await ciclo();
+  await sleep(100);
+  assert.equal(lerSettings().model, "sonnet", "no automático o padrão é de quem usa o computador");
+
+  // f) servidor antigo (sem "device_model"): a tela não muda nada e avisa
+  fake.features = ["want_model", "model_missing"];
+  await ciclo();
+  mark = fake.calls.length;
+  await T.handleMessage({ type: "deviceModel", model: "claude-fable-5-2" });
+  assert.equal(fake.since(mark).filter((c) => c.path === "/v1/device/model").length, 0);
+  fake.deviceModel = null;
+});
+
+test("8m. servidor trocado por uma versão antiga (29/11/2026: 2.6.1 no lugar da 2.8.0): o modelo fixo continua valendo aqui", { timeout: T_MAX }, async () => {
+  const REGRAS = { onModelLimit: "switchAccount", modelPct: 95, marginPct: 5, preferModel: "Opus", primaryModel: "claude-opus-5-5", secondaryModel: "claude-fable-5-2" };
+  await prepararServidor();
+  T.resetAbsentAsk();
+  T.clearModelMarker();
+  escreverSettings({ model: "fable" });
+  fake.features = ["want_model", "model_missing", "device_model"];
+  fake.rules = { ...REGRAS };
+  fake.fable = { 1: 30, 2: 10 };
+  fake.deviceModel = "claude-fable-5-2";
+  await ciclo();
+  await sleep(100);
+  assert.equal(T.deviceModel(), "claude-fable-5-2");
+
+  // O servidor volta para uma versão que não manda "features" nem o modelo do serviço, e leva o computador para uma
+  // conta sem Fable. Antes: o padrão ia para o Opus 5.5 (foi o que aconteceu). Agora: fica, e o Swap pede outra conta.
+  fake.features = undefined;
+  fake.fable = { 2: 10 };
+  const mark = fake.calls.length;
+  const n0 = notes.length;
+  await ciclo();
+  await waitFor(() => lerLogin().claudeAiOauth.accessToken === acessoServidor(2, 1), 5000, "a conta 2 (com Fable) gravada");
+  assert.equal(T.deviceModel(), "claude-fable-5-2", "vale o último modelo fixo que o servidor confirmou");
+  assert.equal(lerSettings().model, "fable", "o modelo padrão não muda sozinho");
+  assert.equal(lerMarcador(), null);
+  const ev = fake.since(mark).filter(isEvents);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].body.kind, "limit_hit", "servidor antigo não entende model_missing: vai o pedido de sempre");
+  assert.match(ev[0].body.label, /limite do Fable/);
+  assert.equal(notes.slice(n0).filter((n) => /modelo padrão do Claude Code passou/.test(n.message)).length, 0);
+  // E o padrão tirado do lugar volta, mesmo com o servidor antigo.
+  escreverSettings({ model: "claude-opus-5-5" });
+  await ciclo();
+  await waitFor(() => lerSettings().model === "claude-fable-5-2", 3000, "o padrão voltar para o modelo deste computador");
+  // O servidor novo volta e diz "automático": a lembrança daqui acompanha.
+  fake.features = ["want_model", "model_missing", "device_model"];
+  fake.deviceModel = null;
+  await ciclo();
+  assert.equal(T.deviceModel(), null);
+});
+
+test("8l. Claude Code 2.1.33x: o aviso “requires usage credits” vem como model_consent_fallback — conta sem o modelo pede outra; conta COM o modelo é a conversa presa", { timeout: T_MAX }, async () => {
+  const linhaAviso = (cwd) =>
+    JSON.stringify({
+      type: "system",
+      subtype: "model_consent_fallback",
+      content: "Switched to Opus 5.5 for this session · Fable 5.2 requires usage credits · /model to change",
+      level: "warning",
+      choice: "switch_default",
+      originalModel: "claude-fable-5-2",
+      originalModelName: "Fable 5.2",
+      fallbackModel: "claude-opus-5-5",
+      persistedAsDefault: false,
+      timestamp: new Date().toISOString(),
+      cwd,
+    });
+  const REGRAS = { onModelLimit: "switchAccount", modelPct: 95, marginPct: 5, preferModel: "Fable", primaryModel: "claude-fable-5-2", secondaryModel: "claude-opus-5-5" };
+
+  // a) a leitura: o modelo é o de ORIGEM (o texto do aviso começa pelo outro modelo)
+  await prepararServidor();
+  T.resetAbsentAsk();
+  escreverSettings({ model: "fable" });
+  fake.features = ["want_model", "model_missing", "device_model"];
+  fake.rules = { ...REGRAS };
+  fake.fable = { 1: 30, 2: 10 };
+  await ciclo();
+  await limparLimite();
+  let tr = escreverTranscricao("aviso-27", "c.jsonl", [linhaConversa("claude-opus-5-5"), linhaAviso("c:\\Projetos\\loja")]);
+  try {
+    const hit = await T.scanLimitErrors(Date.now() - 60000);
+    assert.ok(hit && hit.consent === true);
+    assert.equal(hit.code, "credits_required");
+    assert.equal(hit.text, "Fable 5.2 requires usage credits.");
+
+    // b) a conta em uso TEM o Fable: é a conversa presa — nada vai ao servidor, e a pessoa é avisada de como soltar
+    let mark = fake.calls.length;
+    let n0 = notes.length;
+    await T.checkLimitErrors();
+    await sleep(200);
+    assert.equal(fake.since(mark).filter(isEvents).length, 0, "conta boa não é marcada como sem o modelo");
+    const presa = notes.slice(n0).filter((n) => /ficou presa no aviso/.test(n.message));
+    assert.equal(presa.length, 1);
+    assert.match(presa[0].message, /a conta 1 tem o Fable/);
+    assert.match(presa[0].message, /projeto “loja”/);
+    assert.match(presa[0].message, /Feche a aba dessa conversa e abra-a de novo/);
+    assert.equal(lerSettings().model, "fable");
+  } finally {
+    fs.rmSync(tr, { force: true });
+  }
+
+  // c) a conta em uso NÃO tem o Fable (a 2 tem) e o servidor ainda não tirou o computador dela (o pedido feito pelo
+  //    uso foi recusado): o aviso na conversa pede a troca de novo, e agora ele troca
+  fake.fable = { 2: 10 };
+  fake.handlers["POST /v1/events"] = (call) => ({ status: 200, body: { switched: false, text: "A conta 1 não tem o Fable, e não troquei de conta", state: fake.stateFor(call.device) } });
+  await ciclo();
+  await sleep(200);
+  assert.equal(lerLogin().claudeAiOauth.accessToken, acessoServidor(1, 1), "ainda na conta 1");
+  delete fake.handlers["POST /v1/events"];
+  T.resetAbsentAsk();
+  await limparLimite();
+  const mark = fake.calls.length;
+  const n0 = notes.length;
+  tr = escreverTranscricao("aviso-27b", "c.jsonl", [linhaConversa("claude-opus-5-5"), linhaAviso("c:\\Projetos\\loja")]);
+  try {
+    await T.checkLimitErrors();
+    await waitFor(() => lerLogin().claudeAiOauth.accessToken === acessoServidor(2, 1), 5000, "a conta 2 gravada");
+    const ev = fake.since(mark).filter(isEvents);
+    assert.equal(ev.length, 1);
+    assert.deepEqual(ev[0].body, { kind: "model_missing", model: "claude-fable-5-2" });
+    await waitFor(() => notes.slice(n0).some((n) => /troquei para a conta 2, que tem o Fable/.test(n.message)), 3000, "o aviso da troca");
+    assert.equal(lerSettings().model, "fable");
+  } finally {
+    fs.rmSync(tr, { force: true });
+  }
 });
 
 test("9. nenhum token em notificações, histórico, logs, tela, barra, globalState ou temporários", { timeout: T_MAX }, async () => {

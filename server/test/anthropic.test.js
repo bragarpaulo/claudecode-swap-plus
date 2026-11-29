@@ -71,7 +71,7 @@ test("refresh: manda client_id e refresh token e devolve a credencial nova", asy
   assert.equal(url, TOKEN_URL);
   assert.equal(init.method, "POST");
   assert.equal(init.headers["Content-Type"], "application/json");
-  assert.equal(init.headers["User-Agent"], "swap-plus-server/2.0");
+  assert.equal(init.headers["User-Agent"], "claude-cli/2.1.332 (external, cli)");
   assert.deepEqual(JSON.parse(init.body), { grant_type: "refresh_token", refresh_token: "sk-ant-ort01-velho", client_id: CLIENT_ID });
   assert.ok(init.signal instanceof AbortSignal, "toda chamada tem tempo máximo");
   assert.equal(init.redirect, "error", "o refresh token não segue redirecionamento");

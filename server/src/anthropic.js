@@ -19,7 +19,11 @@
 //   fetch_oauth_profile.
 
 const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const USER_AGENT = "swap-plus-server/2.0";
+// Apresenta-se como o Claude Code oficial (não como "swap-plus"): o CLIENT_ID acima já é o do Claude Code,
+// e as chamadas de gestão (renovar/uso/perfil/modelos) são as mesmas que o Claude Code faz. Pedido do Paulo
+// (29/11/2026): a Anthropic pode ver que é Claude Code, mas não o nome desta ferramenta. Mantenha em par com o
+// User-Agent que o Claude Code CLI real envia.
+const USER_AGENT = "claude-cli/2.1.332 (external, cli)";
 const OAUTH_BETA = "oauth-2025-04-20";
 const API_VERSION = "2023-06-01"; // cabeçalho anthropic-version do catálogo de modelos (/v1/models)
 const MODELS_LIMIT = 100; // modelos por página (hoje vêm 15)

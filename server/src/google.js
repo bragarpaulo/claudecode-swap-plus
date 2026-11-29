@@ -35,7 +35,9 @@ const RESULT_GRACE_MS = 5 * 60 * 1000; // depois do retorno do Google, o VS Code
 const MAX_SESSIONS = 50; // sessões vivas ao mesmo tempo (por tipo)
 const LOGIN_KINDS = new Set(["device", "web"]);
 const TIMEOUT_MS = 15 * 1000;
-const USER_AGENT = "swap-plus-server/2.0";
+// Troca do código OAuth por token (vai para o Google, não para a Anthropic). UA genérico de navegador: não
+// anuncia o nome desta ferramenta e combina com o fluxo de login web. Pedido do Paulo (29/11/2026).
+const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 
 // Cabeçalhos de toda página HTML (e do redirecionamento para o Google).
 const PAGE_HEADERS = Object.freeze({

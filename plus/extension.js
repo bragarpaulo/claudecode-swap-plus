@@ -1152,7 +1152,10 @@ async function consentGateHit(model, hit) {
   // "Tem" e "não tem" só com o uso da conta lido; "não tem" só se alguma outra conta informa o limite do modelo.
   const has = !!w && w.models.some((m) => modelSwitch.isPrimaryName(m.name, pair));
   const lacks = !!w && !has && list.accounts.some((a) => a.number !== active.number && modelSwitch.hasPrimaryLimit(a, pair));
-  const where = hit.cwd ? ` (projeto “${safe(path.basename(hit.cwd))}”)` : "";
+  // O nome da pasta do projeto, com barra de qualquer sistema (o path.basename do Linux não corta na barra do Windows).
+  const BARRA_INVERTIDA = String.fromCharCode(92);
+  const folder = hit.cwd ? String(hit.cwd).split(BARRA_INVERTIDA).join("/").split("/").filter(Boolean).pop() : "";
+  const where = folder ? ` (projeto “${safe(folder)}”)` : "";
   const how = `Feche a aba dessa conversa e abra-a de novo pelo histórico do Claude Code — ou recarregue a janela dela — e escolha o ${pair.primaryName} no seletor de modelo.`;
   let res = null;
   if (lacks) res = await modelHitViaServer(model, true);

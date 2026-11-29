@@ -96,6 +96,11 @@ class FakeEngine {
   async switchDevice(deviceId, number, by) {
     this.rec("switchDevice", deviceId, number, by);
   }
+  async setDeviceModel(deviceId, model, by) {
+    this.rec("setDeviceModel", deviceId, model, by);
+    if (model === "ruim") throw Object.assign(new Error("modelo inválido: use o ID da Anthropic"), { code: "invalid" });
+    return { model, changed: true };
+  }
   async limitHit(deviceId, label) {
     this.rec("limitHit", deviceId, label);
     return { switched: true, text: "trocou para a conta 2" };
@@ -403,7 +408,8 @@ test("token revogado deixa de valer (pela API e pelo admin)", async (t) => {
   assert.equal(l.json.find((d) => d.id === a.deviceId).current, true);
   assert.equal(l.json.find((d) => d.id === b.deviceId).current, false);
   for (const d of l.json) {
-    assert.deepEqual(Object.keys(d).sort(), ["assigned", "createdAt", "current", "googleEmail", "id", "lastSeen", "name", "platform"]);
+    assert.deepEqual(Object.keys(d).sort(), ["assigned", "createdAt", "current", "defaultModel", "googleEmail", "id", "lastSeen", "model", "name", "platform", "want"]);
+    assert.deepEqual([d.model, d.defaultModel, d.want], [null, null, []], "sem modelo fixo: automático");
     assert.equal(d.googleEmail, null, "pareado por código: sem conta Google");
   }
 
@@ -647,6 +653,31 @@ test("cada rota chama o método certo do engine", async (t) => {
   assert.equal(r.status, 400);
   r = await call("PUT", "/v1/rules", {});
   assert.equal(r.status, 400);
+
+  // modelo fixo deste serviço (2.9.0) → setDeviceModel(id, modelo | null, quem)
+  r = await call("PUT", "/v1/device/model", { model: "claude-fable-5-2" });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(E.last("setDeviceModel").args, [id, "claude-fable-5-2", "pelo próprio serviço"]);
+  assert.ok(r.json.list, "devolve o estado, como /v1/state");
+  r = await call("PUT", "/v1/device/model", { model: null });
+  assert.equal(r.status, 200);
+  assert.deepEqual(E.last("setDeviceModel").args, [id, null, "pelo próprio serviço"]);
+  for (const body of [{}, { model: 5 }, { model: ["x"] }]) {
+    r = await call("PUT", "/v1/device/model", body);
+    assert.equal(r.status, 400, JSON.stringify(body));
+  }
+  r = await call("PUT", "/v1/device/model", { model: "ruim" });
+  assert.equal(r.status, 400);
+  assert.match(r.json.message, /modelo inválido/);
+  // …e pela linha de comando do servidor (admin local): PUT /admin/devices/:id/model
+  r = await request(ctx.admin, "PUT", `/admin/devices/${id}/model`, { body: { model: "claude-fable-5-2" } });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([r.json.ok, r.json.id, r.json.model, r.json.changed], [true, id, "claude-fable-5-2", true]);
+  assert.deepEqual(E.last("setDeviceModel").args, [id, "claude-fable-5-2", "pela linha de comando do servidor"]);
+  r = await request(ctx.admin, "PUT", `/admin/devices/${id}/model`, { body: {} });
+  assert.equal(r.status, 400);
+  r = await request(ctx.admin, "PUT", "/admin/devices/nao-existe/model", { body: { model: null } });
+  assert.equal(r.status, 404);
 
   // erro inesperado do engine → 500 genérico, sem detalhes nem stack
   E.removeAccount = async () => {

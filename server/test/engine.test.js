@@ -487,7 +487,7 @@ test("credentialFor: renova para valer ≥ 30 min, grava antes e nunca devolve r
   assertNoTokens(fake.allTokens(), state, "o StateResponse");
   assert.deepEqual(Object.keys(state).sort(), ["autoSwitch", "credential", "device", "devices", "diag", "features", "history", "list", "records", "rules", "serverTime", "version", "warnings"].sort());
   assert.deepEqual(state.warnings, []);
-  assert.deepEqual(state.device, { id: "d1", name: "PC d1", assigned: 1, lastSwitchAt: store.state.devices.d1.lastSwitchAt, canUploadLogins: true, want: store.state.devices.d1.models.length ? ["Fable"] : [], modelBlock: null });
+  assert.deepEqual(state.device, { id: "d1", name: "PC d1", assigned: 1, lastSwitchAt: store.state.devices.d1.lastSwitchAt, canUploadLogins: true, want: store.state.devices.d1.models.length ? ["Fable"] : [], model: null, modelBlock: null });
   assert.deepEqual(state.credential, { number: 1, gen: 2, expiresAt: cred.claudeAiOauth.expiresAt });
   assert.equal(state.list.schemaVersion, 1);
   assert.equal(state.list.activeAccountNumber, 1);

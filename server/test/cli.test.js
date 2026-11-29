@@ -152,6 +152,23 @@ test("cli: devices, status, pair e revoke escrevem “serviço” (lista, vazio,
   assert.equal(r.stdout, 'Serviço "Hermes (servidor)" (aa99ff00ee11) desconectado. O token dele não vale mais.\n');
   assert.equal(fake.calls.at(-1).key, "DELETE /admin/devices/aa99ff00ee11");
 
+  // model (2.9.0): fixa o modelo de um serviço, ou volta ao automático; basta o começo do id
+  fake.replies["GET /admin/devices"] = DEVICES;
+  r = await go("model", "aa11");
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^Erro: use: node server\/src\/cli\.js model <id> <modelo\|auto>/);
+  r = await go("model", "zz", "claude-fable-5-2");
+  assert.equal(r.stderr, 'Erro: nenhum serviço com id "zz" (veja os ids com: devices)\n');
+  fake.replies["PUT /admin/devices/aa11bb22cc33/model"] = { ok: true, id: "aa11bb22cc33", model: "claude-fable-5-2", changed: true, assigned: 18 };
+  r = await go("model", "aa11", "claude-fable-5-2");
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout, 'Serviço "VS Code do Paulo" (aa11bb22cc33): modelo fixado em claude-fable-5-2. Ele só vai para conta que tem esse modelo. Conta de agora: 18.\n');
+  assert.deepEqual([fake.calls.at(-1).key, fake.calls.at(-1).body], ["PUT /admin/devices/aa11bb22cc33/model", { model: "claude-fable-5-2" }]);
+  fake.replies["PUT /admin/devices/aa11bb22cc33/model"] = { ok: true, id: "aa11bb22cc33", model: null, changed: true, assigned: 18 };
+  r = await go("model", "aa11", "auto");
+  assert.equal(r.stdout, 'Serviço "VS Code do Paulo" (aa11bb22cc33): modelo no automático. Conta de agora: 18.\n');
+  assert.deepEqual(fake.calls.at(-1).body, { model: null });
+
   assert.ok(!/computador/i.test(out.join("\n")), "nenhuma saída fala mais em computador");
 });
 

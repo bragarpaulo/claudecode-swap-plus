@@ -31,8 +31,10 @@ const {
   linesFor,
   scopedNames,
   modelLabel,
+  modelLine,
   watchedModels,
   RULE_DEFAULTS,
+  MODEL_ID_RE,
 } = require("./rules");
 const modelSwitch = require("./modelSwitch");
 const resume = require("./resume");
@@ -616,6 +618,144 @@ function pairMissing(name) {
   return modelSwitch.pairOf(null);
 }
 
+// ---------------------------------------------------------------- modelo fixo deste computador (3.7.0)
+//
+// A pessoa escolhe o modelo deste computador (painel do servidor → Serviços, ou a tela do Swap Plus). O servidor
+// (2.9.0+) guarda em device.model e só manda este computador para conta que tem esse modelo. Aqui:
+//   - o modelo padrão do Claude Code (o `model` do settings.json) fica nesse modelo: se algo o tirar de lá (o aviso
+//     "requires usage credits" do Claude Code pode regravar o padrão), o Swap Plus põe de volta;
+//   - o Swap Plus não troca o modelo padrão sozinho: conta sem o modelo, ou modelo esgotado, vira pedido de outra conta
+//     ao servidor. Só muda de modelo se a pessoa disser que quer (askModelChange, quando nenhuma conta tem o modelo).
+
+/** O servidor guarda o modelo fixo de cada serviço (2.9.0+)? */
+function serverHasDeviceModel() {
+  const f = srv.state && Array.isArray(srv.state.features) ? srv.state.features : [];
+  return f.includes("device_model") && !!srv.token && !serverMeta().revokedAt;
+}
+
+const DEVICE_MODEL_KEY = "swapPlus.deviceModel"; // globalState: o último modelo fixo que o servidor confirmou (ID ou null)
+
+const cleanModelId = (v) => {
+  const m = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return m && MODEL_ID_RE.test(m) && modelLine(m) ? m : null;
+};
+
+/**
+ * O modelo fixo deste computador (ID); null = automático ou sem conexão. Quem guarda é o servidor (2.9.0+). Se o
+ * servidor deixar de informar (foi trocado por uma versão antiga, como em 29/11/2026: uma 2.6.1 ficou 24 minutos no
+ * lugar da 2.8.0 e a extensão voltou a trocar o modelo padrão sozinha), vale o último que ele confirmou — guardado aqui.
+ */
+function deviceModel() {
+  if (serverHasDeviceModel()) return cleanModelId(srv.state.device && srv.state.device.model);
+  if (!extContext || !swapOn() || !srv.token || serverMeta().revokedAt) return null;
+  return cleanModelId(extContext.globalState.get(DEVICE_MODEL_KEY));
+}
+
+/** Guarda o que o servidor (2.9.0+) diz do modelo fixo deste computador, a cada estado recebido. */
+function rememberDeviceModel() {
+  if (!extContext || !serverHasDeviceModel()) return;
+  const m = cleanModelId(srv.state.device && srv.state.device.model);
+  if ((extContext.globalState.get(DEVICE_MODEL_KEY) || null) !== m) extContext.globalState.update(DEVICE_MODEL_KEY, m);
+}
+
+/** O modelo fixo deste computador é o "preferido" deste par? (o par é sempre visto do modelo que falta) */
+function pinnedTo(pair) {
+  const pin = deviceModel();
+  return !!pin && !!pair && modelLine(pin) === pair.primaryLine;
+}
+
+const PIN_NOTE_GAP_MS = 10 * 60 * 1000; // o padrão foi posto de volta: um aviso a cada tanto (o histórico registra todas)
+let pinNotedAt = 0;
+
+/**
+ * Deixa o modelo padrão do Claude Code no modelo fixo deste computador. Não mexe quando o padrão já é da mesma
+ * família ("fable", "claude-fable-5-2"…), nem quando o padrão de agora é o outro modelo do par posto pelo próprio
+ * Swap Plus com o sim da pessoa (marcador "fallback": ele mesmo desfaz quando o modelo voltar).
+ * → { changed, from, to } | null
+ */
+async function enforceDeviceModel() {
+  const pin = deviceModel();
+  if (!pin) return null;
+  const file = claudeSettingsPath();
+  const r = modelSwitch.readSettings(file);
+  if (r.error) return null;
+  const cur = r.data.model;
+  const line = modelLine(pin);
+  const t = typeof cur === "string" ? cur.trim().toLowerCase() : "";
+  if (t && (t.startsWith(line) || t.startsWith(`claude-${line}`))) return null;
+  const mk = modelMarkerFile();
+  const marker = modelSwitch.readMarker(mk);
+  if (marker && marker.state === "fallback" && modelSwitch.isSecondary(cur, localPair())) return null;
+  r.data.model = pin;
+  try {
+    modelSwitch.writeSettings(file, r.data);
+  } catch (e) {
+    reportModelError(safe(`não consegui gravar ${file}: ${e.message}`));
+    return null;
+  }
+  if (marker) modelSwitch.clearMarker(mk);
+  const from = defaultModelText(cur === undefined ? null : cur).replace(/^o /, "");
+  const to = modelSwitch.defaultLabel(pin);
+  await pushHistory([{ ts: new Date().toISOString(), kind: "model", text: `Modelo padrão do Claude Code voltou para ${to}, o modelo deste computador (estava em ${from})` }]);
+  postState();
+  if (Date.now() - pinNotedAt >= PIN_NOTE_GAP_MS) {
+    pinNotedAt = Date.now();
+    vscode.window.showInformationMessage(`Swap Plus: o modelo padrão do Claude Code estava em ${from} e voltou para ${to}, o modelo deste computador. As conversas novas abrem nele.`, "Configurações").then((c) => c && openSettings());
+  }
+  return { changed: true, from: cur === undefined ? null : cur, to: pin };
+}
+
+/** Modelos que a tela oferece em "Modelo deste computador": os dois do painel, o fixo de agora e o padrão daqui (se for um ID). */
+function deviceModelChoices() {
+  const pair = modelPair();
+  const out = [];
+  const add = (id) => {
+    const v = typeof id === "string" ? id.trim().toLowerCase() : "";
+    if (v && MODEL_ID_RE.test(v) && modelLine(v) && !out.some((o) => o.id === v)) out.push({ id: v, label: modelSwitch.defaultLabel(v) });
+  };
+  add(pair.primaryId);
+  add(pair.secondaryId);
+  add(deviceModel());
+  add(claudeDefaultModel());
+  return out;
+}
+
+/** Para a tela: o modelo fixo deste computador e o que dá para escolher. */
+function deviceModelStatus() {
+  const d = srv.state && srv.state.device ? srv.state.device : null;
+  return {
+    supported: serverHasDeviceModel(),
+    value: deviceModel(),
+    label: deviceModel() ? modelSwitch.defaultLabel(deviceModel()) : null,
+    options: deviceModelChoices(),
+    want: d && Array.isArray(d.want) ? d.want.filter((x) => typeof x === "string").slice(0, 8) : [],
+    defaultLabel: modelSwitch.defaultLabel(claudeDefaultModel()),
+  };
+}
+
+/** A pessoa escolheu o modelo deste computador na tela ("" ou null = automático). */
+async function setDeviceModel(model) {
+  const id = typeof model === "string" && model.trim() ? model.trim().toLowerCase() : null;
+  if (id && !(MODEL_ID_RE.test(id) && modelLine(id))) {
+    post({ type: "toast", kind: "error", text: "Modelo inválido." });
+    return postState();
+  }
+  if (!serverHasDeviceModel()) {
+    post({ type: "toast", kind: "error", text: "O servidor ainda não guarda o modelo de cada computador (precisa do servidor 2.9.0 ou mais novo)." });
+    return postState();
+  }
+  const resp = await serverCall("PUT", "/v1/device/model", { model: id }, "modelo deste computador");
+  if (!resp) return postState();
+  claimOwner(true); // a pessoa agiu nesta janela: é ela que grava o padrão e, se o servidor trocar a conta, o login
+  const done = await enforceDeviceModel();
+  const text = id
+    ? `Modelo deste computador: ${modelSwitch.defaultLabel(id)}. O servidor só manda este computador para conta que tem esse modelo${done ? ", e o modelo padrão do Claude Code já está nele" : ""}.`
+    : "Modelo deste computador no automático: o servidor escolhe a conta pelo modelo que estiver em uso aqui.";
+  post({ type: "toast", kind: "info", text });
+  postState();
+  refreshFresh().catch(() => {});
+}
+
 const MODEL_ASK_KEY = "swapPlus.modelAskShown";
 const MISSING_GAP_MS = 60 * 1000; // várias conversas (e subagentes) com o mesmo erro: um pedido ao servidor
 let missingAskedAt = 0;
@@ -673,14 +813,15 @@ async function checkModelBlock() {
  * O servidor leva este computador (e, no modo "juntos", o grupo) para uma conta que tem o modelo; a conversa que
  * parou retoma sozinha lá (gancho de retomada). Sem nenhuma conta com o modelo: pergunta (askModelChange).
  */
-async function modelHitViaServer(name, absent) {
+async function modelHitViaServer(name, absent, { tip = true } = {}) {
   const now = Date.now();
   if (absent && now - missingAskedAt < MISSING_GAP_MS) return null;
   if (absent) missingAskedAt = now;
   const pair = pairMissing(name);
   const label = absent ? `limite do ${name} (a conta não tem esse modelo)` : `limite do ${name}`;
-  const body = absent ? { kind: "model_missing", model: pair.primaryId } : { kind: "limit_hit", label };
-  const res = await serverLimitHit(label, { quiet: true, body });
+  // Servidor sem "model_missing" (antigo): o pedido de sempre, pelo nome do limite.
+  const body = absent && serverPicksByModel() ? { kind: "model_missing", model: pair.primaryId } : { kind: "limit_hit", label };
+  const res = await serverLimitHit(label, { quiet: true, body, tip });
   if (res && res.kind === "switch") return res;
   const block = srv.state && srv.state.device ? srv.state.device.modelBlock : null;
   if (block) return askModelChange(block);
@@ -862,9 +1003,37 @@ async function syncModelEfforts(pair) {
   return res;
 }
 
+/**
+ * A conta em uso não tem o modelo que este computador usa (pelo uso das contas: ela vem sem o limite dele e outras
+ * informam). Pede ao servidor uma conta que tem — sem esperar a conversa parar com "requires usage credits", que
+ * deixa a conversa do Claude Code presa (ver consentGateHit). Um pedido por conta a cada ABSENT_ASK_GAP_MS.
+ */
+let absentAsk = { account: null, at: 0 };
+async function askAccountWithModel(p, pair) {
+  const now = Date.now();
+  // Só quando o modelo é mesmo o deste computador: fixo, escolhido como padrão do Claude Code, ou usado há pouco.
+  // (Sem modelo padrão escolhido vale o do plano: aí só conta o uso de verdade.)
+  const r = modelSwitch.readSettings(claudeSettingsPath());
+  const chosen = !r.error && !modelSwitch.isPlanDefault(r.data.model) && modelSwitch.isPrimaryDefault(r.data.model, pair);
+  if (!pinnedTo(pair) && !chosen && !state.models.some((m) => modelSwitch.isPrimaryName(m.id, pair))) return null;
+  if (absentAsk.account === p.account && now - absentAsk.at < ABSENT_ASK_GAP_MS) return null;
+  if (!otherAccountHasPrimary(state.list, { number: p.account }, pair)) return null; // nenhuma outra tem o modelo com folga
+  absentAsk = { account: p.account, at: now };
+  missingAskedAt = 0; // este pedido não espera o intervalo dos erros vistos na conversa
+  // tip: false = nenhuma conversa parou (a troca foi pedida pelo uso das contas): o aviso não fala em retomar.
+  const res = await modelHitViaServer(pair.primaryName, true, { tip: false });
+  if (res && res.kind === "switch") {
+    await pushHistory([{ ts: new Date().toISOString(), kind: "alert", text: `A conta ${p.account} não tem o ${pair.primaryName}: pedi outra conta ao servidor` }]);
+    postState();
+  }
+  return res;
+}
+
 /** A cada ciclo, na janela dona: o uso do modelo preferido na conta em uso decide o modelo padrão (e o esforço segue o painel). */
 async function checkModelSwitch() {
   if (!extContext || !swapOn() || !isOwnerNow()) return null;
+  // O modelo fixo deste computador vale com a troca automática do modelo ligada ou desligada.
+  await enforceDeviceModel();
   // Desligada com o VS Code fechado (ou em outra janela): não deixa o padrão trocado para trás.
   if (!autoModelOn()) return undoModelSwitch("a troca automática do modelo padrão está desligada");
   const list = state.list;
@@ -879,7 +1048,11 @@ async function checkModelSwitch() {
   if (p.forget) modelSwitch.clearMarker(mk);
   // Servidor 2.7.0+: conta sem o modelo é com ele (troca de conta); na regra "trocar de conta", o modelo esgotado
   // também. O modelo padrão só muda se a pessoa disser que quer (askModelChange, quando nenhuma conta tem o modelo).
-  if (p.want === "fallback" && serverPicksByModel() && (p.reason === "absent" || rules().onModelLimit === "switchAccount")) return null;
+  const pinned = pinnedTo(pair); // o modelo deste computador é fixo: o Swap Plus não troca o padrão sozinho
+  if (p.want === "fallback" && (pinned || (serverPicksByModel() && (p.reason === "absent" || rules().onModelLimit === "switchAccount")))) {
+    // Conta sem o modelo: não espera o servidor notar sozinho (nem a conversa parar): pede a troca já.
+    return p.reason === "absent" ? askAccountWithModel(p, pair) : null;
+  }
   if (p.want === "fallback") return fallbackToOpus({ ...p, pair });
   if (p.want === "preferred") {
     // Saiu de uma conta que não tem o modelo: ele não "voltou", é a conta nova que tem.
@@ -911,11 +1084,15 @@ function otherAccountHasPrimary(list, active, pair) {
  * preferido do painel. Erro de outro modelo: nada.
  */
 async function modelLimitHit(model, hit) {
+  // O aviso do próprio Claude Code ("Switched to Opus 5.5 for this session · Fable 5.2 requires usage credits").
+  if (hit && hit.consent) return consentGateHit(model, hit);
   // Servidor 2.7.0+: ele escolhe a conta pelo modelo que este computador usa (vale para qualquer modelo do painel).
   if (serverPicksByModel()) {
     const absent = !!hit && modelSwitch.needsCredits(hit.text, hit.code);
     if (absent || rules().onModelLimit === "switchAccount") return modelHitViaServer(model, absent);
   }
+  // Modelo fixo neste computador: nunca troca o padrão sozinho — pede outra conta.
+  if (pinnedTo(pairMissing(model))) return modelHitViaServer(model, !!hit && modelSwitch.needsCredits(hit.text, hit.code));
   const pair = [localPair(), modelPair()].find((p) => p.primaryName === model);
   if (!pair) return null;
   // Sem conexão com o servidor o Swap Plus não mexe em nada (nem saberia quando o preferido volta).
@@ -953,6 +1130,48 @@ async function modelLimitHit(model, hit) {
     holdUntil: resetMs || now + modelSwitch.HOLD_MS,
     cycleEnd: resetMs,
   });
+}
+
+const CONSENT_NOTE_GAP_MS = 5 * 60 * 1000; // a mesma conversa insistindo no modelo: um aviso a cada tanto
+const consentNoted = new Map(); // arquivo da conversa → quando avisou
+
+/**
+ * O Claude Code barrou o modelo na conversa ("<modelo> requires usage credits") e passou-a para outro modelo.
+ * Conferido no 2.1.332: depois que UMA conta responde que não tem o modelo, o processo daquela conversa guarda isso
+ * (uma trava na memória dele) e passa a barrar o modelo em QUALQUER conta, até a conversa ser fechada e aberta de
+ * novo. Outra extensão não consegue soltar essa trava. Por isso:
+ *   - a conta em uso NÃO tem o modelo (pelo uso das contas): pede ao servidor uma conta que tem;
+ *   - a conta em uso TEM o modelo: é a trava. Nada vai ao servidor (marcar uma conta boa como "sem o modelo" tiraria
+ *     dela todos os computadores por 24 h); a pessoa é avisada de como soltar a conversa.
+ */
+async function consentGateHit(model, hit) {
+  const pair = pairMissing(model);
+  const list = state.list;
+  const active = list ? list.accounts.find((a) => a.number === list.activeAccountNumber) : null;
+  const w = active ? windows(active) : null;
+  // "Tem" e "não tem" só com o uso da conta lido; "não tem" só se alguma outra conta informa o limite do modelo.
+  const has = !!w && w.models.some((m) => modelSwitch.isPrimaryName(m.name, pair));
+  const lacks = !!w && !has && list.accounts.some((a) => a.number !== active.number && modelSwitch.hasPrimaryLimit(a, pair));
+  const where = hit.cwd ? ` (projeto “${safe(path.basename(hit.cwd))}”)` : "";
+  const how = `Feche a aba dessa conversa e abra-a de novo pelo histórico do Claude Code — ou recarregue a janela dela — e escolha o ${pair.primaryName} no seletor de modelo.`;
+  let res = null;
+  if (lacks) res = await modelHitViaServer(model, true);
+  const last = consentNoted.get(hit.file) || 0;
+  if (Date.now() - last < CONSENT_NOTE_GAP_MS) return res;
+  consentNoted.set(hit.file, Date.now());
+  const acc = res && res.kind === "switch" && state.list ? state.list.activeAccountNumber : active ? active.number : null;
+  const what = has
+    ? `a conta ${active.number} tem o ${pair.primaryName}, mas uma conversa do Claude Code${where} ficou presa no aviso “requires usage credits”`
+    : res && res.kind === "switch"
+      ? `troquei para a conta ${acc}, que tem o ${pair.primaryName}; a conversa${where} que recebeu o aviso “requires usage credits” pode continuar presa nele`
+      : `uma conversa do Claude Code${where} recebeu o aviso “requires usage credits” do ${pair.primaryName}`;
+  await pushHistory([{ ts: new Date().toISOString(), kind: "alert", text: cap(what) }]);
+  postState();
+  vscode.window.showWarningMessage(
+    `Swap Plus: ${what}. O Claude Code guarda esse aviso até a conversa reiniciar (trocar de conta não solta). ${how}`,
+    "Configurações"
+  ).then((c) => c && openSettings());
+  return res;
 }
 
 // ---------------------------------------------------------------- troca automática (decidida pelo servidor)
@@ -1038,6 +1257,36 @@ async function scanLimitErrors(sinceMs, root = projectsRoot()) {
       continue;
     }
     for (const line of tail.split("\n")) {
+      // Claude Code 2.1.33x: "requires usage credits" na conversa principal não vem mais como erro da API. O Claude
+      // Code barra a mensagem antes de mandar e grava uma linha de sistema "model_consent_fallback" (a conversa passa
+      // para o outro modelo). Lida como o erro de "créditos de uso" do modelo de origem, com a marca `consent`.
+      if (line.includes('"model_consent_fallback"')) {
+        let c;
+        try {
+          c = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (c.type !== "system" || c.subtype !== "model_consent_fallback" || typeof c.originalModel !== "string") continue;
+        const cts = Date.parse(c.timestamp) || mtimeMs;
+        if (cts <= sinceMs) continue;
+        const name = typeof c.originalModelName === "string" && c.originalModelName.trim() ? c.originalModelName.trim() : modelLabel(c.originalModel);
+        if (!latest || cts > latest.ts) {
+          latest = {
+            ts: cts,
+            text: `${name} requires usage credits.`,
+            file: f,
+            rateLimitType: null,
+            resetsAt: null,
+            code: "credits_required",
+            consent: true,
+            choice: typeof c.choice === "string" ? c.choice : null,
+            persisted: c.persistedAsDefault === true,
+            cwd: typeof c.cwd === "string" ? c.cwd : null,
+          };
+        }
+        continue;
+      }
       if (!line.includes('"isApiErrorMessage":true') || !line.includes('"rate_limit"')) continue;
       let d;
       try {
@@ -1752,6 +2001,7 @@ function applyStateResponse(resp) {
   srv.status = "online";
   srv.lastOkAt = Date.now();
   srv.lastError = null;
+  rememberDeviceModel();
   state = { ...state, list: resp.list, records: resp.records || {}, error: null, fetchedAt: Date.now() };
   return true;
 }
@@ -2559,8 +2809,8 @@ async function serverLimitHit(label, opts) {
   return srvQueue(() => serverLimitHitNow(label, opts));
 }
 
-/** quiet: sem o aviso de "não trocou" (quem chamou avisa do jeito dele). */
-async function serverLimitHitNow(label, { quiet = false, body = null } = {}) {
+/** quiet: sem o aviso de "não trocou" (quem chamou avisa do jeito dele). tip: false = sem a dica de retomar a conversa. */
+async function serverLimitHitNow(label, { quiet = false, body = null, tip = true } = {}) {
   if (!swapOn()) return null;
   let client = null;
   try {
@@ -2586,7 +2836,7 @@ async function serverLimitHitNow(label, { quiet = false, body = null } = {}) {
     await extContext.globalState.update(LAST_SWITCH_KEY, Date.now());
     wrote = w.status === "ok";
     // "Trocou" só quando a conta nova foi gravada aqui de fato.
-    if (wrote) vscode.window.showInformationMessage(`Swap Plus: ${text}.${resumeTip()}`);
+    if (wrote) vscode.window.showInformationMessage(`Swap Plus: ${text}.${tip ? resumeTip() : ""}`);
     else if (w.status === "fail" && w.shown) {
       // o erro de gravação já foi mostrado
     } else vscode.window.showWarningMessage(`Swap Plus: o servidor trocou a conta deste computador (${text.replace(/^./, (c) => c.toLowerCase())}), mas não gravei a conta nova aqui: ${w.reason || "falhou"}.`);
@@ -3495,6 +3745,7 @@ function buildPayload() {
     },
     privacy: priv,
     autoModel: modelStatus(),
+    deviceModel: deviceModelStatus(),
     updates: updater ? (() => { const u = updater.summary(); if (u.last) u.last.when = fmtWhen(u.last.ts); return u; })() : null,
     ui: {
       showAccountNumber: !!cfg().get("statusBar.showAccountNumber"),
@@ -3594,6 +3845,9 @@ async function handleMessage(m) {
     case "add":
       addAccount();
       return;
+
+    case "deviceModel":
+      return setDeviceModel(m.model);
 
     case "ui": {
       const allowed = ["statusBar.showAccountNumber", "statusBar.showModelWeekly", "privacy.hideEmails", "resume.enabled"];
@@ -3978,7 +4232,10 @@ module.exports = {
     modelStatus,
     checkModelSwitch,
     modelLimitHit,
-    resetAbsentAsk: () => ((absentAskedAt = 0), (missingAskedAt = 0)),
+    resetAbsentAsk: () => ((absentAskedAt = 0), (missingAskedAt = 0), (absentAsk = { account: null, at: 0 }), consentNoted.clear(), (pinNotedAt = 0)),
+    deviceModel,
+    enforceDeviceModel,
+    handleMessage,
     clearModelMarker: () => modelSwitch.clearMarker(modelMarkerFile()),
     modelMarkerFile,
     claudeSettingsPath,

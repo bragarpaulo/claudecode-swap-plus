@@ -23,6 +23,11 @@
 #   sh /opt/swap-plus/app/server/deploy/instalar.sh                            # simulação: só mostra o que faria
 #   sh /opt/swap-plus/app/server/deploy/instalar.sh --apply
 #   sh /opt/swap-plus/app/server/deploy/instalar.sh --apply --versao 2.0.0-2   # outra imagem do mesmo código
+#   sh /opt/swap-plus/app/server/deploy/instalar.sh --apply --rebaixar         # versão MENOR que a que está no ar (de propósito)
+#
+# Versão menor que a que está no ar é recusada (sem --rebaixar): em 29/11/2026 uma imagem 2.6.1, montada sobre código
+# antigo, ficou 24 minutos no lugar da 2.8.0; o servidor deixou de escolher a conta pelo modelo de cada serviço e levou
+# um VS Code que usava o Fable para uma conta sem Fable.
 set -eu
 
 APP=/opt/swap-plus/app
@@ -47,10 +52,12 @@ STACK_UPDATE=/opt/server-contabo/scripts/hermes/portainer_stack_update.py
 BACKUP=/usr/local/sbin/contabo-backup
 
 APPLY=0
+REBAIXAR=0
 VERSAO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
+    --rebaixar) REBAIXAR=1 ;;
     --versao) [ $# -ge 2 ] || { echo "faltou o valor de --versao" >&2; exit 2; }; VERSAO=$2; shift ;;
     --versao=*) VERSAO=${1#--versao=} ;;
     -h|--help) sed -n '2,/^set -eu$/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
@@ -58,6 +65,19 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# menor_que A B → verdadeiro se a versão A (X.Y.Z, com ou sem "-N" no fim) é menor que a B.
+menor_que() {
+  a=${1%%-*}
+  b=${2%%-*}
+  for i in 1 2 3; do
+    x=$(echo "$a" | cut -d. -f"$i")
+    y=$(echo "$b" | cut -d. -f"$i")
+    [ "${x:-0}" -lt "${y:-0}" ] && return 0
+    [ "${x:-0}" -gt "${y:-0}" ] && return 1
+  done
+  return 1
+}
 
 etapa() { printf '\n== %s\n' "$*"; }
 ok() { echo "  ok: $*"; }
@@ -124,6 +144,19 @@ fi
 echo "$VERSAO" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' || die "versão inválida: '$VERSAO' (use X.Y.Z ou X.Y.Z-N; nunca latest)"
 IMAGEM=swap-plus:$VERSAO
 ok "versão: $VERSAO (imagem $IMAGEM)"
+# A versão que está no ar (pela imagem do contêiner). Menor que ela: recusa, a não ser com --rebaixar.
+NO_AR=$(docker container inspect "$CONTAINER" --format '{{.Config.Image}}' 2>/dev/null | sed -n 's/^swap-plus:\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*$/\1/p')
+if [ -n "$NO_AR" ]; then
+  if menor_que "$VERSAO" "$NO_AR"; then
+    if [ "$REBAIXAR" = 1 ]; then
+      aviso "a versão $VERSAO é MENOR que a que está no ar ($NO_AR); seguindo porque você passou --rebaixar"
+    else
+      die "a versão $VERSAO é MENOR que a que está no ar ($NO_AR). O código em $APP está atrasado? Mande o código atual (LEIA-ME.md) e tente de novo; se é isso mesmo que você quer, repita com --rebaixar"
+    fi
+  else
+    ok "no ar agora: $NO_AR"
+  fi
+fi
 if ss -ltnH "sport = :$PORTA_LOCAL" | grep -q .; then
   if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
     ok "porta 127.0.0.1:$PORTA_LOCAL em uso pelo próprio $CONTAINER"

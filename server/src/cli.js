@@ -25,6 +25,8 @@ const USO = `Uso: node server/src/cli.js <comando>
   devices        lista os serviços conectados
   revoke <id>    desconecta um serviço (o token dele para de valer na hora);
                  basta o começo do id, se não houver outro igual
+  model <id> <modelo|auto>   fixa o modelo de um serviço (ex.: model 3f89 claude-fable-5-2): ele só vai
+                 para conta que tem esse modelo; "auto" volta ao automático (o modelo que ele usar)
 
   Login com Google (a pessoa conecta um serviço com a conta Google dela):
   O painel web é só do ADMINISTRADOR (variável ADMIN_EMAILS no compose; muda só reiniciando).
@@ -215,7 +217,10 @@ async function cmdStatus() {
   if (!devices.length) console.log("  nenhum — rode: node server/src/cli.js pair");
   for (const d of devices) {
     const via = d.googleEmail ? ` · Google ${d.googleEmail}` : "";
-    console.log(`  ${d.id}  ${d.name} (${d.platform || "?"}) · ${d.assigned != null ? `conta ${d.assigned}` : "sem conta"} · visto ${fmtAgo(d.lastSeen, now)}${via}`);
+    // O modelo pelo qual o servidor escolhe a conta deste serviço: o fixo (2.9.0) ou o que ele usou por último.
+    const want = Array.isArray(d.want) ? d.want : [];
+    const model = d.model ? ` · modelo fixo: ${d.model}` : want.length ? ` · usa ${want.join(" e ")}` : "";
+    console.log(`  ${d.id}  ${d.name} (${d.platform || "?"}) · ${d.assigned != null ? `conta ${d.assigned}` : "sem conta"} · visto ${fmtAgo(d.lastSeen, now)}${via}${model}`);
   }
 
   console.log("");
@@ -384,6 +389,25 @@ async function cmdRevoke(idArg) {
   console.log(`Serviço "${d.name}" (${d.id}) desconectado. O token dele não vale mais.`);
 }
 
+async function cmdModel(idArg, modelArg) {
+  const uso = "use: node server/src/cli.js model <id> <modelo|auto>   (ex.: model 3f89 claude-fable-5-2; veja os ids com: devices)";
+  if (!idArg || !modelArg) throw new CliError(uso);
+  const list = await call("GET", "/admin/devices");
+  const exact = list.find((d) => d.id === idArg);
+  const matches = exact ? [exact] : list.filter((d) => d.id.startsWith(idArg));
+  if (matches.length === 0) throw new CliError(`nenhum serviço com id "${idArg}" (veja os ids com: devices)`);
+  if (matches.length > 1) {
+    throw new CliError(`"${idArg}" serve para mais de um serviço: ${matches.map((d) => `${d.id} (${d.name})`).join(", ")}`);
+  }
+  const d = matches[0];
+  const auto = /^(auto|automatico|automático)$/i.test(modelArg);
+  const r = await call("PUT", `/admin/devices/${encodeURIComponent(d.id)}/model`, { model: auto ? null : modelArg });
+  const conta = r.assigned != null ? ` Conta de agora: ${r.assigned}.` : "";
+  if (!r.changed) console.log(`Serviço "${d.name}" (${d.id}): já estava ${r.model ? `com o modelo fixo ${r.model}` : "no automático"}.${conta}`);
+  else if (r.model) console.log(`Serviço "${d.name}" (${d.id}): modelo fixado em ${r.model}. Ele só vai para conta que tem esse modelo.${conta}`);
+  else console.log(`Serviço "${d.name}" (${d.id}): modelo no automático.${conta}`);
+}
+
 async function cmdResumo(arg) {
   if (arg !== undefined && arg !== "ver") throw new CliError("use: node server/src/cli.js resumo   (ou: resumo ver, para só mostrar)");
   const r = await call("POST", "/admin/weekly-notice", { preview: arg === "ver" });
@@ -417,6 +441,8 @@ async function main(argv) {
       return cmdLoginExpires(arg, arg2);
     case "rule":
       return cmdRule(arg, arg2);
+    case "model":
+      return cmdModel(arg, arg2);
     case "auto":
       return cmdAuto(arg);
     case undefined:

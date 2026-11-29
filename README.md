@@ -19,7 +19,8 @@ O Swap Plus tem três partes, as três neste repositório:
   mesmas contas. Manual em [`cliente/README.md`](cliente/README.md).
 
 O que mudou por último (nome de serviço único, aviso e limite uma vez por computador, painel mais leve e o ambiente
-local de testes): [NOVIDADES-3.6.md](NOVIDADES-3.6.md). Antes: a conta segue o modelo que cada serviço usa
+local de testes): [NOVIDADES-3.6.md](NOVIDADES-3.6.md). Depois dela: modelo fixo por equipamento e o aviso novo do
+Claude Code (“requires usage credits”): [NOVIDADES-3.7.md](NOVIDADES-3.7.md). Antes: a conta segue o modelo que cada serviço usa
 ([NOVIDADES-3.5.md](NOVIDADES-3.5.md)); modelo preferido e secundário no painel ([NOVIDADES-3.4.md](NOVIDADES-3.4.md)).
 Antes disso (a conversa que parou no limite retoma sozinha depois da troca): [NOVIDADES-3.3.md](NOVIDADES-3.3.md).
 O que mudou na 3.0: [NOVIDADES-3.0.md](NOVIDADES-3.0.md).

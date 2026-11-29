@@ -43,11 +43,11 @@
 //     - no piso (holdFloorMs, 30 min) renova assim mesmo: acesso vencido é pior que o buraco.
 
 const crypto = require("crypto");
-const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_RE, modelLine, limitNameOf, decide, windows, linesFor } = require("../../plus/rules");
+const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_RE, modelLine, modelLabel, limitNameOf, decide, windows, linesFor } = require("../../plus/rules");
 const access = require("./access");
 const { cortar } = require("./nomes"); // cortes por ponto de código (nunca meio emoji)
 
-const VERSION = "2.8.0";
+const VERSION = "2.9.0";
 const TICK_MS = 15 * 1000;
 const ACTIVE_MS = 5 * 60 * 1000; // dispositivo visto nos últimos 5 min = ativo
 // Presença (para mostrar e, desde a 2.5.5, para saber quem segura cada conta: holders): contato = qualquer pedido autenticado do serviço. Quem falou com
@@ -163,7 +163,11 @@ const seenOf = (v) => {
 // 24 h, mesmo que o uso dela mostre a linha do modelo (não fica indo e voltando); depois disso vale o que o uso mostra
 // (conta sem a linha do modelo = sem o modelo).
 const LACKS_TTL_MS = DAY_MS;
-const FEATURES = ["want_model", "model_missing"]; // o que este servidor sabe fazer (a extensão olha)
+// Modelo FIXO do serviço (2.9.0): dev.model = o ID do modelo que este serviço usa ("claude-fable-5-2"), escolhido pela
+// pessoa (painel → Serviços, ou a tela do Swap Plus no VS Code). Vale sempre, sem depender do que os batimentos
+// contam: o serviço com o modelo fixo no Fable só vai para conta que tem o Fable. Sem ele (null), vale o que o serviço
+// usa de verdade (acima), como na 2.7.0.
+const FEATURES = ["want_model", "model_missing", "device_model"]; // o que este servidor sabe fazer (a extensão olha)
 
 /** Status HTTP sugerido para cada `.code` de erro lançado pelo motor. */
 const ERROR_STATUS = {
@@ -1018,6 +1022,9 @@ class Engine {
       lastSeen: d.lastSeen || null,
       assigned: d.assigned === undefined ? null : d.assigned,
       current: d.id === currentId,
+      model: str(d.model) || null, // o modelo fixo deste serviço (2.9.0); null = automático
+      defaultModel: str(d.defaultModel) || null, // o modelo padrão do Claude Code dele, como ele contou
+      want: this.wantOf([d], t), // os modelos que o servidor considera ao escolher a conta dele
       active: this.isActive(d, t),
       ...this.presenceOf(d, t), // lastContact, connected, presence (só para mostrar)
     }));
@@ -1038,6 +1045,7 @@ class Engine {
             lastSwitchAt: Number(dev.lastSwitchAt) || 0,
             canUploadLogins: this.canUploadLogins(dev), // false = este serviço usa as contas do servidor, não envia logins
             want: this.wantOf([dev]), // os modelos que o servidor acha que este serviço usa (2.7.0)
+            model: str(dev.model) || null, // o modelo fixo deste serviço (2.9.0); null = automático
             // nenhuma conta tem o modelo que este serviço usa (2.7.0): { model, since, account, text } | null
             modelBlock: isObj(dev.modelBlock) ? { ...dev.modelBlock } : null,
           }
@@ -1083,10 +1091,40 @@ class Engine {
 
   // ------------------------------------------------------------------ ciclo
 
+  /**
+   * A versão do servidor mudou desde a última vez que ele subiu com este cofre (2.9.0)? Vai para o histórico:
+   * "Servidor atualizado da versão X para a Y" — ou o alerta de que ele VOLTOU para uma versão menor (em 29/11/2026 uma
+   * 2.6.1 ficou 24 minutos no lugar da 2.8.0 e ninguém viu; sem escolher a conta pelo modelo, levou um VS Code no
+   * Fable para uma conta sem Fable). A versão fica em st.serverVersion. Cofre novo (sem a marca): só anota.
+   */
+  noteVersion() {
+    const st = this.store.state;
+    if (!st) return;
+    const cur = str(this.version);
+    const prev = str(st.serverVersion);
+    if (!cur || prev === cur) return;
+    if (prev) {
+      const num = (v) => String(v).split("-")[0].split(".").map((x) => Number(x) || 0);
+      const [a, b] = [num(cur), num(prev)];
+      let down = false;
+      for (let i = 0; i < 3; i++) {
+        if ((a[i] || 0) !== (b[i] || 0)) {
+          down = (a[i] || 0) < (b[i] || 0);
+          break;
+        }
+      }
+      if (down) this.pushHistory("alert", `Servidor VOLTOU da versão ${prev} para a ${cur}: o que a ${prev} fazia a mais deixa de valer até ela voltar`);
+      else this.pushHistory("info", `Servidor atualizado da versão ${prev} para a ${cur}`);
+    }
+    st.serverVersion = cur;
+    this.dirty = true;
+  }
+
   start() {
     if (this.timer) return;
     this.stopping = false;
     if (this.store.state) this.adoptHeld();
+    this.noteVersion();
     this.timer = setInterval(() => {
       this.tick().catch(() => {});
     }, TICK_MS);
@@ -2013,6 +2051,7 @@ class Engine {
       if (d.action === "switch") {
         target = d.to;
         reason = d.reason;
+        this.log.info(`[troca] grupo da conta ${g.account} para a ${d.to} (${d.reason}); modelos: ${this.wantText(team.length ? team : [g.leader], t)}`);
       } else if (d.kind === "blocked" && this.noteOnce(g.leader, `blocked:${g.account}`, "blocked", cap(d.text))) {
         changed = true;
       }
@@ -2264,6 +2303,9 @@ class Engine {
     const out = new Set();
     for (const d of devs || []) {
       if (!d) continue;
+      // O modelo fixo do serviço (2.9.0) vem primeiro: não depende de batimento nem vence.
+      const pin = limitNameOf(d.model || "");
+      if (pin) out.add(pin);
       const seen = isObj(d.modelSeen) ? d.modelSeen : {};
       const all = Object.entries(seen)
         .map(([name, v]) => [name, seenOf(v)])
@@ -2323,6 +2365,45 @@ class Engine {
         delete dev.modelBlock;
       }
     }
+  }
+
+  /**
+   * Modelo fixo do serviço (2.9.0): o ID de um modelo ("claude-fable-5-2") ou null/"" (automático: vale o que ele usa).
+   * Com o modelo fixo, o serviço só vai para conta que tem esse modelo — e, se a conta de agora não tem, troca na hora
+   * (modo "juntos": o grupo vai junto). `by` = quem mudou, para o histórico ("pelo painel (fulano)", "pelo próprio serviço").
+   * Erro (.code): invalid. → { model, changed }
+   */
+  async setDeviceModel(deviceId, model, by = "") {
+    const dev = this.needDevice(deviceId);
+    let id = null;
+    if (model !== null && model !== undefined && model !== "") {
+      if (typeof model !== "string") throw fail("invalid", "model precisa ser o ID de um modelo (ex.: claude-fable-5-2) ou null");
+      id = model.trim().toLowerCase();
+      if (!MODEL_ID_RE.test(id) || !modelLine(id)) throw fail("invalid", `modelo inválido: use o ID da Anthropic (ex.: claude-fable-5-2) ou null para o automático`);
+    }
+    const before = str(dev.model) || null;
+    if (before === id) return { model: id, changed: false };
+    if (id) dev.model = id;
+    else delete dev.model;
+    this.dirty = true;
+    const who = by ? ` ${by}` : "";
+    this.pushHistory("info", id ? `Modelo de ${devName(dev)} fixado em ${modelLabel(id)}${who}` : `Modelo de ${devName(dev)} voltou ao automático${who}`, dev.id);
+    // Só quem está por perto decide agora; parado, decide quando voltar (o batimento chama decideDevice).
+    if (this.isActive(dev)) this.decideDevice(dev);
+    await this.saveQuiet();
+    return { model: id, changed: true };
+  }
+
+  /** "NoteWin → Fable (fixo); Hermes → Opus": o que cada serviço usa, para o registro de uma troca automática. */
+  wantText(devs, t = this.now()) {
+    return (devs || [])
+      .filter(Boolean)
+      .map((d) => {
+        const w = this.wantOf([d], t);
+        const pin = limitNameOf(d.model || "");
+        return `${devName(d)} → ${w.length ? w.map((x) => (x === pin ? `${x} (fixo)` : x)).join(" e ") : "nenhum modelo com limite próprio"}`;
+      })
+      .join("; ");
   }
 
   /**

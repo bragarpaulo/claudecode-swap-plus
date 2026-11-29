@@ -469,7 +469,8 @@ acontecem se o motor tiver o método (`typeof … === "function"`). O que o moto
 | `PATCH /v1/accounts/:n` | `{ disabled?, threshold?, weeklyThreshold?, modelThreshold?, priority?, alias? }` (linhas: 50–100 ou null = regra geral) | StateResponse |
 | `DELETE /v1/accounts/:n` | — | StateResponse |
 | `PUT /v1/rules` | `{ rules?, autoSwitch? }` | StateResponse |
-| `GET /v1/devices` | — | `[ { id, name, platform, googleEmail, createdAt, lastSeen, assigned, current } ]` |
+| `PUT /v1/device/model` (2.9.0) | `{ model: "claude-fable-5-2" \| null }` — o modelo FIXO deste serviço (null = automático). Com ele, o serviço só vai para conta que tem o modelo (entra primeiro no `want`, sem prazo), e se a conta de agora não tem, o servidor troca na hora. ID inválido → 400 | StateResponse (`device.model`; `features` traz `"device_model"`) |
+| `GET /v1/devices` | — | `[ { id, name, platform, googleEmail, createdAt, lastSeen, assigned, current, model, defaultModel, want } ]` (2.9.0: `model` = o modelo fixo ou null; `defaultModel` = o padrão do Claude Code que o serviço contou; `want` = os nomes dos limites pelos quais o servidor escolhe a conta dele) |
 | `DELETE /v1/devices/:id` | — | `{ ok: true }` |
 | `POST /v1/login/start` (sem auth) | `{ name, platform, caps?: ["name_taken"], replaces?: { deviceId, token } }` | `{ sessionId, pollToken, authUrl, expiresAt }`; 2.8.0: nome já usado → 409 `name_taken` |
 | `POST /v1/login/poll` (sem auth) | `{ sessionId, pollToken }` | `{ status: "pending" }` \| `{ status: "ok", deviceId, token }` (uma vez) \| `{ status: "denied", email }` \| (2.8.0, com `caps`) `{ status: "name_taken", message }` (uma vez) \| (2.8.0, sem `caps`) 409 `name_taken` \| 404 `expired` |

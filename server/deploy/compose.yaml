@@ -31,7 +31,10 @@ services:
     # O usuário `node` da imagem (uid 1000), dito aqui também: é ele o dono da pasta de dados e dos segredos no host.
     user: "1000:1000"
     # Um processo Node só, com pouca memória. Sem swap: um container que troca atrasa as renovações.
-    cpus: "0.5"
+    # 1 CPU desde 01/12/2026 (era 0,5), a pedido do Paulo: o relatório diário do servidor avisava desde 27/11 que,
+    # em 14,6% do tempo em que trabalhou, ele quis mais CPU do que o teto deixava. Aplicado ao vivo com
+    # `docker update --cpus 1`, sem reiniciar o container.
+    cpus: "1"
     mem_limit: 256m
     memswap_limit: 256m
     pids_limit: 64

@@ -120,14 +120,15 @@ class Cliente {
       let forcarGravacao = false;
       const lim = this.limiteVisto(ativ, resp);
       if (lim) {
-        const r = await cliente.request("POST", "/v1/events", { kind: "limit_hit", label: lim.rotulo });
+        const sabe = lim.bloqueio && Array.isArray(resp && resp.features) && resp.features.includes("code_blocked");
+        const r = await cliente.request("POST", "/v1/events", sabe ? { kind: "code_blocked" } : { kind: "limit_hit", label: lim.rotulo });
         m.limiteDesde = Math.max(m.limiteDesde, lim.ts);
         if (r && r.state) {
           resp = this.conferir(r.state);
           this.recebeu(resp, t);
         }
         forcarGravacao = !!(r && r.switched);
-        this.log.info(`a conta bateu o ${lim.rotulo}: ${r && r.switched ? "o servidor trocou de conta" : "o servidor não trocou"}${r && r.text ? ` (${r.text})` : ""}`);
+        this.log.info(`${lim.bloqueio ? "a organização da conta desligou o Claude Code" : `a conta bateu o ${lim.rotulo}`}: ${r && r.switched ? "o servidor trocou de conta" : "o servidor não trocou"}${r && r.text ? ` (${r.text})` : ""}`);
       }
       return { resp, forcarGravacao };
     });
@@ -273,6 +274,9 @@ class Cliente {
       this.mem.limiteDesde = Math.max(this.mem.limiteDesde, h.ts);
       return null;
     };
+    // A organização da conta desligou o Claude Code: servidor 2.10.0+ tira a organização da escolha ("code_blocked");
+    // servidor antigo recebe o pedido de troca de sempre.
+    if (h.bloqueio) return { rotulo: "bloqueio do Claude Code pela organização", ts: h.ts, bloqueio: true };
     // Limite de um modelo (Fable, Opus, Sonnet): só o do Fable troca de conta, e só se a regra do servidor mandar.
     // Aviso que não diz qual limite foi (o Hermes só sabe "bateu"): decide pelo uso da conta (modeloPeloUso).
     const modelo = this.modelSwitch.limitModel(h.text, h.rateLimitType) || (h.aviso && !h.text && !h.rateLimitType ? this.modeloPeloUso(resp) : null);

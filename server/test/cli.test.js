@@ -71,7 +71,7 @@ test("cli: a ajuda fala em serviços e os comandos continuam com os mesmos nomes
     ]) {
       assert.ok(r.stdout.includes(linha), `falta na ajuda: ${linha}`);
     }
-    for (const cmd of ["pair", "status", "devices", "revoke <id>", "allow <email>", "deny <email>", "allowed", "rule <chave> <valor>", "auto on|off", "login-expires <n> <data>", "resumo"]) {
+    for (const cmd of ["pair", "status", "devices", "revoke <id>", "allow <email>", "deny <email>", "allowed", "rule <chave> <valor>", "auto on|off", "login-expires <n> <data>", "switch <id|todos> <n|melhor>", "resumo"]) {
       assert.match(r.stdout, new RegExp(`\\n  ${cmd.replace(/[|<>]/g, "\\$&")}\\s`), `comando ${cmd}`);
     }
     assert.ok(!/computador/i.test(r.stdout), "a ajuda não fala mais em computador");

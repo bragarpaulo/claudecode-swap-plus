@@ -1,0 +1,36 @@
+# Novidades do Swap Plus 3.8
+
+## Servidor 2.10.0, extensão 3.8.0 e cliente 1.3.0 (08/12/2026): organização que desliga o Claude Code sai da escolha
+
+### O que aconteceu (08/12/2026, 09:09, no NoteWin)
+
+- As conversas pararam com `Your organization has disabled Claude subscription access for Claude Code · Use an
+  Anthropic API key instead, or ask your admin to enable access` (403, `oauth_not_allowed_for_organization`). O
+  Claude Code grava o erro como `"error":"oauth_org_not_allowed"`.
+- O bloqueio é da **organização** Team (Grupo Facial Academy), não de uma conta: consultadas às 09:30, as contas 1, 4 e
+  18 respondem `organization_type: claude_team`, assinatura `active`, mas `seat_tier: unassigned`, e a leitura de uso
+  diz `OAuth authentication is currently not allowed for this organization`. As contas pessoais Max (6 e 27) seguem
+  normais. A leitura de uso de algumas contas Team já dava esse 403 desde 07:04 (o servidor registrava como
+  "transient").
+- O servidor não conhecia o erro: as trocas foram da conta 1 para a 4 e de volta para a 1, todas da mesma
+  organização, até a pessoa entrar à mão com a conta 6 (09:15:45).
+- O gancho que retoma a conversa mandou **várias** "Troquei de conta, pode continuar." por troca: cada erro da mesma
+  conversa deixava um gancho esperando, e todos postavam quando a troca chegava.
+
+### O que mudou
+
+- **Servidor 2.10.0.** Evento novo `POST /v1/events { kind: "code_blocked" }`: marca a conta e **todas as outras da
+  mesma organização** e tira o serviço (e o grupo, no modo "juntos") para uma conta de outra organização, com a troca
+  automática ligada ou desligada. A marca vale 6 h e não aparece como "fora da rotação"; troca manual para uma dessas
+  contas continua valendo. A leitura de uso reconhece o mesmo 403 (`org_blocked`) e marca a organização sozinha, sem
+  esperar um erro no Claude Code; uma leitura boa depois solta a conta. `cli.js status` mostra a marca. Comando novo
+  `cli.js switch <id|todos> <conta|melhor>`: o administrador troca um serviço (ou o grupo) de conta pela linha de
+  comando, sem o painel.
+- **Extensão 3.8.0.** Lê o erro nas transcrições e manda `code_blocked` (servidor antigo: o pedido de troca de
+  sempre). O gancho de retomar manda **uma** mensagem por troca em cada conversa.
+- **Cliente 1.3.0** (Hermes, Orca, OpenBot, Câmeras): lê o mesmo erro e manda o mesmo evento.
+
+### O que o Swap não resolve
+
+O bloqueio é configuração da organização na Anthropic. Para as contas Team voltarem, o administrador do Team precisa
+conferir no claude.ai (Configurações da organização) a atribuição dos assentos e o acesso ao Claude Code.

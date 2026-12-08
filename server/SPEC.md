@@ -465,7 +465,7 @@ acontecem se o motor tiver o método (`typeof … === "function"`). O que o moto
 | `GET /v1/credential` | — | `{ number, gen, claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier, refreshTokenExpiresAt? }, oauthAccount }` (nunca `refreshToken`) ou 409 `{error:"no_account"}` |
 | `POST /v1/logins` | `{ claudeAiOauth, oauthAccount, plan? }` | `{ number, created }` ou 422 `{error: code, message}`; serviço que não é do administrador → 403 `not_admin` (abaixo) |
 | `POST /v1/switch` | `{ number \| null }` | StateResponse |
-| `POST /v1/events` | `{ kind: "limit_hit", label }` ou (2.7.0) `{ kind: "model_missing", model }` ("requires usage credits": a conta em uso não tem o modelo) | `{ switched, text, state }` (+ `noModel` no `model_missing`) |
+| `POST /v1/events` | `{ kind: "limit_hit", label }` ou (2.7.0) `{ kind: "model_missing", model }` ("requires usage credits": a conta em uso não tem o modelo) ou (2.10.0) `{ kind: "code_blocked" }` (403 `oauth_not_allowed_for_organization`: a organização da conta desligou o Claude Code pela assinatura; as contas da mesma organização saem da escolha por 6 h — a leitura de uso que vê o mesmo 403 faz igual, e uma leitura boa solta a conta) | `{ switched, text, state }` (+ `noModel` no `model_missing`) |
 | `PATCH /v1/accounts/:n` | `{ disabled?, threshold?, weeklyThreshold?, modelThreshold?, priority?, alias? }` (linhas: 50–100 ou null = regra geral) | StateResponse |
 | `DELETE /v1/accounts/:n` | — | StateResponse |
 | `PUT /v1/rules` | `{ rules?, autoSwitch? }` | StateResponse |

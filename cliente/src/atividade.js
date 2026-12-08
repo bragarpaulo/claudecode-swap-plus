@@ -100,16 +100,21 @@ async function limiteMaisNovo(arquivos, desdeMs) {
       continue;
     }
     for (const linha of cauda.split("\n")) {
-      if (!linha.includes('"isApiErrorMessage":true') || !linha.includes('"rate_limit"')) continue;
+      if (!linha.includes('"isApiErrorMessage":true') || !(linha.includes('"rate_limit"') || linha.includes('"oauth_org_not_allowed"'))) continue;
       let d;
       try {
         d = JSON.parse(linha);
       } catch {
         continue;
       }
-      if (!d || d.isApiErrorMessage !== true || d.error !== "rate_limit") continue;
+      if (!d || d.isApiErrorMessage !== true || (d.error !== "rate_limit" && d.error !== "oauth_org_not_allowed")) continue;
       const ts = Date.parse(d.timestamp) || a.mtimeMs;
       if (ts <= desdeMs) continue;
+      // 403 oauth_not_allowed_for_organization: a organização da conta desligou o Claude Code (não é limite).
+      if (d.error === "oauth_org_not_allowed") {
+        if (!achado || ts > achado.ts) achado = { ts, text: "", rateLimitType: null, resetsAt: null, bloqueio: true };
+        continue;
+      }
       const c = d.message && d.message.content;
       const text = Array.isArray(c) ? c.map((x) => (x && x.text) || "").join(" ") : String(c || "");
       const q = d.quotaLimits || (d.apiErrorParams && d.apiErrorParams.rate_limit_info) || null;

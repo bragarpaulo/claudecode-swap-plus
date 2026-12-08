@@ -170,6 +170,30 @@ test('erro passageiro ("not your usage limit") não é limite da conta: nada é 
   assert.deepEqual(eventos(servidor), [{ kind: "limit_hit", label: "limite da sessão de 5h" }]);
 });
 
+test("organização desligou o Claude Code (403): servidor 2.10.0 recebe {code_blocked}; antigo, o pedido de troca de sempre", async (t) => {
+  const c = await cenario(t);
+  const { servidor, cliente, relogio } = c;
+  const bloqueio = (nome) =>
+    gravarTranscricao(c.pastaClaude, {
+      nome,
+      linhas: [{ type: "assistant", isApiErrorMessage: true, error: "oauth_org_not_allowed", apiErrorStatus: 403, apiErrorCode: "oauth_not_allowed_for_organization", timestamp: new Date(relogio.t).toISOString(), message: { content: [{ type: "text", text: "Your organization has disabled Claude subscription access for Claude Code" }] } }],
+      mtime: relogio.t,
+    });
+  await cliente.ciclo({ forcar: true });
+  relogio.t += 30 * SEG;
+  bloqueio("sessao-1");
+  await cliente.ciclo();
+  assert.deepEqual(eventos(servidor), [{ kind: "limit_hit", label: "bloqueio do Claude Code pela organização" }]);
+
+  servidor.features = ["want_model", "model_missing", "device_model", "code_blocked"];
+  relogio.t += 30 * SEG;
+  await cliente.ciclo({ forcar: true }); // pega o estado com as features
+  relogio.t += 30 * SEG;
+  bloqueio("sessao-2");
+  await cliente.ciclo();
+  assert.deepEqual(eventos(servidor)[1], { kind: "code_blocked" });
+});
+
 test('limite semanal: o rótulo enviado é "limite semanal"; limite sem tipo reconhecido: "limite de uso"', async (t) => {
   const c = await cenario(t);
   const { servidor, cliente, relogio } = c;

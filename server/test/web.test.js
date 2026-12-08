@@ -1957,6 +1957,22 @@ test("painel: 60 respostas 401 em 10 min bloqueiam só o painel (os serviços se
   assert.equal(px.store.state.webSessions[b.s.id].ip, "198.51.100.77");
 });
 
+test("admin: POST /admin/devices/:id/switch chama switchDevice(id, n, \"admin\"); serviço que não existe → 404; navegador → 403", async (t) => {
+  const ctx = await setup(t);
+  const E = ctx.engine;
+  ctx.store.state.devices = { d1: dispositivo("d1", "Notebook", ctx.clock.t, { assigned: 1 }) };
+  let r = await adminCall(ctx, "POST", "/admin/devices/d1/switch", { body: { number: 2 } });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(E.last("switchDevice").args, ["d1", 2, "admin"]);
+  assert.equal(r.json.switched, true);
+  r = await adminCall(ctx, "POST", "/admin/devices/nao-existe/switch", { body: { number: 2 } });
+  assert.equal(r.status, 404);
+  const n = E.count("switchDevice");
+  r = await adminCall(ctx, "POST", "/admin/devices/d1/switch", { body: { number: 2 }, origin: "https://site.exemplo" });
+  assert.equal(r.status, 403);
+  assert.equal(E.count("switchDevice"), n);
+});
+
 test("admin: login-expires chama engine.setLoginExpiresAt; invalid → 400, not_found → 404; o painel mostra a validade", async (t) => {
   const ctx = await setup(t);
   const E = ctx.engine;

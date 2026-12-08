@@ -595,6 +595,12 @@ function serverLooksFor(name) {
  * resolve conta sem o modelo ("requires usage credits") e modelo esgotado: leva este computador para uma conta que
  * tem o modelo, e só se não houver nenhuma o Swap Plus pergunta se quer mudar de modelo (askModelChange).
  */
+/** O servidor sabe tirar da escolha a organização que desligou o Claude Code (servidor 2.10.0+, "code_blocked")? */
+function serverKnowsCodeBlock() {
+  const f = srv.state && Array.isArray(srv.state.features) ? srv.state.features : [];
+  return f.includes("code_blocked") && !!srv.token && !serverMeta().revokedAt;
+}
+
 function serverPicksByModel() {
   const f = srv.state && Array.isArray(srv.state.features) ? srv.state.features : [];
   return f.includes("model_missing") && !!srv.token && !serverMeta().revokedAt;
@@ -1230,6 +1236,8 @@ function resumeTip() {
   return resumeOn() && resumeState.installed ? RESUME_AUTO_TIP : RESUME_TIP;
 }
 const LIMIT_KEY = "swapPlus.lastLimitHit";
+const ORG_BLOCK_ERROR = "oauth_org_not_allowed"; // o `error` que o Claude Code grava no 403 oauth_not_allowed_for_organization
+const ORG_BLOCK_LABEL = "bloqueio do Claude Code pela organização";
 const LIMIT_LOCK = path.join(os.tmpdir(), "swap-plus-limit.lock");
 const LIMIT_SCAN_S = 15;
 let limitTimer = null;
@@ -1290,16 +1298,23 @@ async function scanLimitErrors(sinceMs, root = projectsRoot()) {
         }
         continue;
       }
-      if (!line.includes('"isApiErrorMessage":true') || !line.includes('"rate_limit"')) continue;
+      if (!line.includes('"isApiErrorMessage":true') || !(line.includes('"rate_limit"') || line.includes(ORG_BLOCK_ERROR))) continue;
       let d;
       try {
         d = JSON.parse(line);
       } catch {
         continue;
       }
-      if (d.isApiErrorMessage !== true || d.error !== "rate_limit") continue;
+      if (d.isApiErrorMessage !== true || (d.error !== "rate_limit" && d.error !== ORG_BLOCK_ERROR)) continue;
       const ts = Date.parse(d.timestamp) || mtimeMs;
       if (ts <= sinceMs) continue;
+      // "Your organization has disabled Claude subscription access for Claude Code" (403
+      // oauth_not_allowed_for_organization): a organização da conta desligou o Claude Code. Não é limite: o servidor
+      // tira as contas dessa organização da escolha e troca na hora (checkLimitErrorsNow).
+      if (d.error === ORG_BLOCK_ERROR) {
+        if (!latest || ts > latest.ts) latest = { ts, text: "", file: f, rateLimitType: null, resetsAt: null, code: ORG_BLOCK_ERROR, orgBlocked: true };
+        continue;
+      }
       const c = d.message && d.message.content;
       const text = Array.isArray(c) ? c.map((x) => (x && x.text) || "").join(" ") : String(c || "");
       // Quando o Claude Code grava: qual limite foi (five_hour, seven_day, seven_day_overage_included = Fable…) e quando renova.
@@ -1355,6 +1370,11 @@ async function checkLimitErrorsNow() {
   const hit = await scanLimitErrors(since);
   if (!hit) return null;
   await extContext.globalState.update(LIMIT_KEY, hit.ts);
+  if (hit.orgBlocked) {
+    if (!claimLimit(hit.ts)) return null;
+    // Servidor 2.10.0+: tira a organização inteira da escolha. Antigo: pede a troca como se fosse um limite.
+    return serverKnowsCodeBlock() ? serverLimitHit(ORG_BLOCK_LABEL, { body: { kind: "code_blocked" } }) : serverLimitHit(ORG_BLOCK_LABEL);
+  }
   const model = modelSwitch.limitModel(hit.text, hit.rateLimitType);
   const label = model ? null : limitLabel(hit.text);
   if ((!model && !label) || !claimLimit(hit.ts)) return null;
@@ -2806,6 +2826,11 @@ async function serverSwitchNow(num) {
   return resp;
 }
 
+/** "a conta em uso bateu o limite X" / "a organização da conta em uso desligou o Claude Code". */
+function hitText(label) {
+  return label === ORG_BLOCK_LABEL ? "a organização da conta em uso desligou o Claude Code" : `a conta em uso bateu o ${label}`;
+}
+
 /** Limite batido (visto na transcrição): avisa o servidor, que decide a troca. */
 async function serverLimitHit(label, opts) {
   if (!swapOn()) return null;
@@ -2826,12 +2851,12 @@ async function serverLimitHitNow(label, { quiet = false, body = null, tip = true
     res = await client.request("POST", "/v1/events", body || { kind: "limit_hit", label });
   } catch (e) {
     await serverFailed(e, "limite");
-    if (!quiet) vscode.window.showWarningMessage(`Swap Plus: a conta em uso bateu o ${label}, mas não consegui avisar o servidor: ${srvErrText(e)}.`);
+    if (!quiet) vscode.window.showWarningMessage(`Swap Plus: ${hitText(label)}, mas não consegui avisar o servidor: ${srvErrText(e)}.`);
     return null;
   }
   const st = res && res.state;
   if (st) applyStateResponse(st);
-  const text = cap(safe(String((res && res.text) || `a conta em uso bateu o ${label}`)).replace(/\.+$/, ""));
+  const text = cap(safe(String((res && res.text) || hitText(label))).replace(/\.+$/, ""));
   let wrote = false;
   if (res && res.switched) {
     srv.expectNumber = st && st.credential ? st.credential.number : null;

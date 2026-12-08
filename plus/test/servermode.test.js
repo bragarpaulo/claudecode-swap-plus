@@ -1479,6 +1479,51 @@ test("8. limite nas transcrições → POST /v1/events uma vez e grava a conta e
   }
 });
 
+// A organização da conta desligou o Claude Code: o erro como o Claude Code 2.1.337 gravou em 08/12/2026.
+const linhaBloqueio = () =>
+  JSON.stringify({
+    type: "assistant",
+    isApiErrorMessage: true,
+    error: "oauth_org_not_allowed",
+    apiErrorStatus: 403,
+    apiErrorCode: "oauth_not_allowed_for_organization",
+    apiErrorType: "permission_error",
+    timestamp: new Date().toISOString(),
+    message: { model: "<synthetic>", content: [{ type: "text", text: "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access" }] },
+  });
+
+test("8a. organização desligou o Claude Code (403) → POST /v1/events {code_blocked} (servidor 2.10.0) ou {limit_hit} (antigo), e grava a conta nova", { timeout: T_MAX }, async () => {
+  const antes = fake.features;
+  try {
+    for (const [features, esperado] of [
+      [["want_model", "model_missing", "device_model", "code_blocked"], { kind: "code_blocked" }],
+      [null, { kind: "limit_hit", label: "bloqueio do Claude Code pela organização" }],
+    ]) {
+      await prepararServidor();
+      fake.features = features; // depois do reset do servidor de mentira
+      await ciclo();
+      await limparLimite();
+      const mark = fake.calls.length;
+      const tr = escreverTranscricao("bloqueio", "conversa.jsonl", [linhaConversa("claude-fable-5-2"), linhaBloqueio()]);
+      try {
+        const hit = await T.scanLimitErrors(Date.now() - 60000);
+        assert.ok(hit && hit.orgBlocked === true, "o erro é lido");
+        await T.checkLimitErrors();
+        await waitFor(() => fake.since(mark).some(isEvents), 5000, "evento do bloqueio");
+        assert.equal(await T.checkLimitErrors(), null, "o mesmo erro não dispara de novo");
+        await sleep(100);
+        const ev = fake.since(mark).filter(isEvents);
+        assert.equal(ev.length, 1);
+        assert.deepEqual(ev[0].body, esperado);
+      } finally {
+        fs.rmSync(tr, { force: true });
+      }
+    }
+  } finally {
+    fake.features = antes;
+  }
+});
+
 test("8b. Fable acabou (erro na conversa) → o modelo padrão passa para o Opus 5.5, sem trocar de conta; volta quando o Fable volta", { timeout: T_MAX }, async () => {
   await prepararServidor();
   assert.equal(T.modelMarkerFile().startsWith(GLOBAL_STORAGE), true, "o marcador fica na pasta de dados da extensão (temporário do teste)");

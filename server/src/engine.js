@@ -47,7 +47,7 @@ const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_
 const access = require("./access");
 const { cortar } = require("./nomes"); // cortes por ponto de código (nunca meio emoji)
 
-const VERSION = "2.10.1";
+const VERSION = "2.11.0";
 const TICK_MS = 15 * 1000;
 const ACTIVE_MS = 5 * 60 * 1000; // dispositivo visto nos últimos 5 min = ativo
 // Presença (para mostrar e, desde a 2.5.5, para saber quem segura cada conta: holders): contato = qualquer pedido autenticado do serviço. Quem falou com

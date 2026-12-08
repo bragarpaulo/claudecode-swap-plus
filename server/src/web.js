@@ -569,6 +569,9 @@ function createWeb(deps) {
         lastRefreshAt: posMs(raw.lastRefreshAt),
         gen: raw.gen === null || raw.gen === undefined || !Number.isFinite(Number(raw.gen)) ? null : Number(raw.gen),
         disabled: !!(hasOwn(rec, "disabled") ? rec.disabled : raw.disabled),
+        // Claude Code recusado para esta conta (2.11.0): quando o servidor viu o 403 oauth_not_allowed_for_organization;
+        // fora da escolha por 6 h, ou até uma leitura de uso boa. null = atende.
+        codeBlockedAt: posMs(raw.codeBlocked),
         threshold: rec.threshold ?? raw.threshold ?? null,
         weeklyThreshold: rec.weeklyThreshold ?? raw.weeklyThreshold ?? null,
         modelThreshold: rec.modelThreshold ?? raw.modelThreshold ?? null,

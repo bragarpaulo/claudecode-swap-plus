@@ -9,7 +9,9 @@
 //   GET  /v1/models           catálogo fictício (a conta com "semFable" não tem o Fable)
 //   POST /v1/oauth/token      renovação: tokens novos ...-SIMULADO-<n>-<contador>; o refresh token velho passa a
 //                             responder invalid_grant (uso único, como o de verdade)
-//   POST /_simular/uso        { "conta": 2, "sessao": 95, "semanal": 50, "fable": 10 } muda o uso ao vivo
+//   POST /_simular/uso        { "conta": 2, "sessao": 95, "semanal": 50, "fable": 10 } muda o uso ao vivo;
+//                             { "conta": 2, "recusada": true } faz a leitura de uso responder o 403
+//                             oauth_not_allowed_for_organization (assento sem atribuição); false volta ao normal
 //   GET  /_simular/estado     o uso de cada conta agora (para conferir)
 // Google (GOOGLE_AUTH_URL / GOOGLE_TOKEN_URL):
 //   GET  /google/auth         página com "Entrar como admin@local.test" / "Entrar como intruso@local.test" (e as
@@ -154,6 +156,9 @@ function criar() {
         // Token de uma geração anterior à última renovação: vencido. (Mais novo que o que este processo conhece vale:
         // o falso pode ter reiniciado depois de renovar.)
         if (!c || c.morta || t.k < (geracao.get(c.numero) || 0)) return json(401, { type: "error", error: { type: "authentication_error", message: "token inválido (simulado)" } });
+        if (rota === "GET /api/oauth/usage" && (vivo.get(c.numero) || {}).recusada) {
+          return json(403, { type: "error", error: { type: "permission_error", message: "OAuth authentication is currently not allowed for this organization.", details: { error_visibility: "user_facing", error_code: "oauth_not_allowed_for_organization" } } });
+        }
         if (rota === "GET /api/oauth/usage") return json(200, usoDe(c));
         if (rota === "GET /api/oauth/profile") {
           return json(200, {
@@ -200,6 +205,7 @@ function criar() {
           if (!Number.isFinite(n) || n < 0 || n > 100) return json(400, { error: `${k} precisa ser um número de 0 a 100` });
           atual[k] = n;
         }
+        if (b.recusada !== undefined) atual.recusada = b.recusada === true;
         vivo.set(c.numero, atual);
         return json(200, { ok: true, conta: c.numero, uso: usoDe(c) });
       }

@@ -844,6 +844,7 @@ test("painel: cada rota chama o engine certo; PanelState no formato da WEB-SPEC;
     "accessExpiresAt",
     "alias",
     "assignedDevices",
+    "codeBlockedAt",
     "dead",
     "devices",
     "disabled",

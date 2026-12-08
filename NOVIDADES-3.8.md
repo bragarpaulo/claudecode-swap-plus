@@ -41,6 +41,19 @@
   num serviço marca a conta e as da mesma organização **sem leitura de uso boa nos últimos 30 min**. Texto: "a conta N
   não pode usar o Claude Code (a organização X recusa o login dela pela assinatura)".
 
+### Servidor 2.11.0 (08/12/2026): o painel mostra a situação de cada conta
+
+- No alto da lista de contas: "N contas: X atendem · Y com o Claude Code recusado · Z com login morto · W fora da
+  troca".
+- Conta recusada: etiqueta vermelha "Claude Code recusado", a linha "visto por último …" e, no cartão, o porquê
+  (assento sem atribuição no Team) e que o servidor a devolve sozinho. Não entra na fila.
+- A volta é automática: o servidor relê o uso das contas recusadas a cada 2 a 10 min (as paradas, a cada 20 min,
+  dentro do orçamento da Anthropic) e a primeira leitura boa devolve a conta à escolha. Nada a atualizar nos clientes
+  nem na extensão: quem decide é o servidor.
+- Clientes do servidor na 1.3.0: Hermes, Orca (e a ponte) e OpenBot (variáveis `SWAP_PLUS_CLIENTE_VERSAO`,
+  `ORCA_SWAP_VERSAO` e `OPENBOT_SWAP_VERSAO`).
+- Ambiente local: `POST /_simular/uso { "conta": 2, "recusada": true }` faz a conta responder o 403 do assento.
+
 ### O que o Swap não resolve
 
 O bloqueio é configuração do Team na Anthropic. Para as contas voltarem, o administrador do Team precisa atribuir um

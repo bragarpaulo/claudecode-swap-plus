@@ -47,7 +47,7 @@ const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_
 const access = require("./access");
 const { cortar } = require("./nomes"); // cortes por ponto de código (nunca meio emoji)
 
-const VERSION = "2.10.0";
+const VERSION = "2.10.1";
 const TICK_MS = 15 * 1000;
 const ACTIVE_MS = 5 * 60 * 1000; // dispositivo visto nos últimos 5 min = ativo
 // Presença (para mostrar e, desde a 2.5.5, para saber quem segura cada conta: holders): contato = qualquer pedido autenticado do serviço. Quem falou com
@@ -164,11 +164,14 @@ const seenOf = (v) => {
 // (conta sem a linha do modelo = sem o modelo).
 const LACKS_TTL_MS = DAY_MS;
 // O serviço viu "Your organization has disabled Claude subscription access for Claude Code" (403
-// oauth_not_allowed_for_organization, 2.10.0): o administrador da organização desligou o Claude Code pela assinatura.
-// Vale para TODAS as contas da organização (acc.codeBlocked = quando): elas saem da escolha por 6 h, como se estivessem
-// fora da rotação (sem aparecer assim na tela). Depois disso voltam; se ainda estiverem bloqueadas, o próximo erro
-// marca de novo. Troca manual para uma delas continua valendo (escolha da pessoa).
+// oauth_not_allowed_for_organization, 2.10.0): a organização recusa o login pela assinatura DESTA conta. Em 08/12/2026
+// era por assento: as contas Team com o assento "sem atribuição" (seat_tier unassigned) eram recusadas, as com assento
+// atribuído não. A conta marcada (acc.codeBlocked = quando) sai da escolha por 6 h, como se estivesse fora da rotação
+// (sem aparecer assim na tela); a leitura de uso marca e solta conta por conta. O erro visto num serviço marca também as
+// outras contas da organização que não têm leitura boa recente (elas tendem a estar iguais; a leitura confere uma a uma).
+// Troca manual para uma delas continua valendo (escolha da pessoa).
 const CODE_BLOCK_TTL_MS = 6 * 3600 * 1000;
+const CODE_OK_FRESH_MS = 30 * 60 * 1000; // leitura de uso boa mais nova que isso: a conta atende, não é marcada junto
 // Modelo FIXO do serviço (2.9.0): dev.model = o ID do modelo que este serviço usa ("claude-fable-5-2"), escolhido pela
 // pessoa (painel → Serviços, ou a tela do Swap Plus no VS Code). Vale sempre, sem depender do que os batimentos
 // contam: o serviço com o modelo fixo no Fable só vai para conta que tem o Fable. Sem ele (null), vale o que o serviço
@@ -212,9 +215,9 @@ const TOGETHER_TEXT = "serviços juntos na mesma conta";
 /** "A", "A e B", "A, B e C" */
 const joinNames = (names) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`);
 const devName = (d) => d.name || d.id;
-/** "a organização X desligou o Claude Code pela assinatura" (texto do histórico e das trocas). */
+/** "a conta N não pode usar o Claude Code (a organização X recusa o login dela)" (texto do histórico e das trocas). */
 const codeBlockedText = (acc, n) =>
-  acc && str(acc.orgName) ? `a organização ${str(acc.orgName)} (conta ${n}) desligou o Claude Code pela assinatura` : `a organização da conta ${n} desligou o Claude Code pela assinatura`;
+  `a conta ${n} não pode usar o Claude Code (a organização${acc && str(acc.orgName) ? ` ${str(acc.orgName)}` : ""} recusa o login dela pela assinatura)`;
 const lower = (s) => String(s || "").trim().toLowerCase();
 const cap = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
 const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
@@ -946,10 +949,14 @@ class Engine {
     return false;
   }
 
-  /** Marca a conta e as outras da mesma organização como bloqueadas para o Claude Code. → os números marcados */
-  markCodeBlocked(acc, t = this.now()) {
-    const org = str(acc.orgUuid);
-    const hit = this.accountList().filter((a) => a.number === acc.number || (org && str(a.orgUuid) === org));
+  /**
+   * Marca a conta como recusada para o Claude Code. withOrg: também as outras da mesma organização, menos as que leram o
+   * uso com sucesso há pouco (essas atendem). → os números marcados
+   */
+  markCodeBlocked(acc, t = this.now(), { withOrg = false } = {}) {
+    const org = withOrg ? str(acc.orgUuid) : null;
+    const okNow = (a) => !a.usageError && Number(a.usageFetchedAt) > t - CODE_OK_FRESH_MS;
+    const hit = this.accountList().filter((a) => a.number === acc.number || (org && str(a.orgUuid) === org && !okNow(a)));
     for (const a of hit) a.codeBlocked = t;
     this.dirty = true;
     return hit.map((a) => a.number);
@@ -1661,7 +1668,7 @@ class Engine {
     const t = this.now();
     if (res.ok) {
       if (acc.codeBlocked) {
-        // A Anthropic voltou a aceitar o login desta conta: o bloqueio da organização acabou (ao menos para ela).
+        // A Anthropic voltou a aceitar o login desta conta (ex.: o assento dela foi atribuído de novo).
         delete acc.codeBlocked;
         this.log.info(`[bloqueio] a conta ${number} voltou a aceitar o login pela assinatura; volta para a escolha`);
       }
@@ -1670,12 +1677,15 @@ class Engine {
     }
     if (res.error === "org_blocked") {
       const fresh = !this.isCodeBlocked(acc, t);
-      const nums = this.markCodeBlocked(acc, t);
+      const org = str(acc.orgUuid);
+      const orgMarked = !!org && this.accountList().some((a) => a.number !== acc.number && str(a.orgUuid) === org && this.isCodeBlocked(a, t));
+      this.markCodeBlocked(acc, t); // só esta conta: a leitura confere uma a uma
       if (fresh) {
         const why = codeBlockedText(acc, number);
-        this.pushHistory("alert", `${why} (vista na leitura de uso; ${nums.length > 1 ? `contas ${joinNames(nums.map(String))}` : `conta ${number}`} fora da escolha por 6 h)`, null);
-        this.log.warn(`[bloqueio] ${why}; contas ${nums.join(", ")} fora da escolha`);
-        // Quem está numa conta dessas sai agora (needsAssign → code_blocked).
+        this.log.warn(`[bloqueio] ${why} (leitura de uso); fora da escolha por 6 h`);
+        // No histórico, uma linha por organização (não uma por conta).
+        if (!orgMarked) this.pushHistory("alert", `${cap(why)} (vista na leitura de uso; fora da escolha por 6 h; as outras contas da organização são conferidas uma a uma)`, null);
+        // Quem está nela sai agora (needsAssign → code_blocked).
         this.decideAll(t);
       }
     }
@@ -2492,8 +2502,8 @@ class Engine {
 
   /**
    * O Claude Code do serviço respondeu "Your organization has disabled Claude subscription access for Claude Code"
-   * (403 oauth_not_allowed_for_organization): marca a conta e as outras da MESMA organização (o bloqueio é da
-   * organização) e decide na hora — o serviço (e, no modo "juntos", o grupo) sai para uma conta de outra organização.
+   * (403 oauth_not_allowed_for_organization): marca a conta e as outras da MESMA organização sem leitura de uso boa
+   * recente, e decide na hora — o serviço (e, no modo "juntos", o grupo) sai para uma conta que atende.
    * → { switched, to, text, blocked: [números marcados] }
    */
   async codeBlocked(deviceId) {
@@ -2503,7 +2513,7 @@ class Engine {
     const acc = this.acc(dev.assigned);
     if (!acc) return { switched: false, text: "nenhuma conta atribuída a este serviço", blocked: [] };
     const from = acc.number;
-    const nums = this.markCodeBlocked(acc, t);
+    const nums = this.markCodeBlocked(acc, t, { withOrg: true });
     const why = codeBlockedText(acc, from);
     const which = nums.length > 1 ? `contas ${joinNames(nums.map(String))} fora da escolha por 6 h` : `conta ${from} fora da escolha por 6 h`;
     this.pushHistory("alert", `${devName(dev)}: ${why} (${which})`, dev.id);
@@ -2512,7 +2522,7 @@ class Engine {
     await this.saveQuiet();
     const to = dev.assigned === null || dev.assigned === undefined ? null : Number(dev.assigned);
     if (to !== null && to !== from) return { switched: true, to, text: `Trocou da conta ${from} para a conta ${to}: ${why}`, blocked: nums };
-    return { switched: false, text: `${why}, e não há conta de outra organização para trocar`, blocked: nums };
+    return { switched: false, text: `${why}, e não há outra conta que atenda para trocar`, blocked: nums };
   }
 
   // ------------------------------------------------------------------ dispositivos

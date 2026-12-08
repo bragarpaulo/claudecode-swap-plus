@@ -40,7 +40,7 @@ function setup(t, usageReply = null) {
   return { store, clock, engine, logs };
 }
 
-function addAccount(ctx, number, org, { weekly = 20, orgName = null } = {}) {
+function addAccount(ctx, number, org, { weekly = 20, orgName = null, readAgo = 0 } = {}) {
   const t = ctx.clock.t;
   const usage = {
     fiveHour: { pct: 5, resetsAt: new Date(t + 3 * HOUR).toISOString() },
@@ -59,7 +59,7 @@ function addAccount(ctx, number, org, { weekly = 20, orgName = null } = {}) {
     disabled: false,
     priority: 0,
     usage,
-    usageFetchedAt: t,
+    usageFetchedAt: t - readAgo,
     usageError: null,
     lastGoodUsage: usage,
     lastGoodAt: t,
@@ -72,30 +72,32 @@ function addDevice(ctx, id, assigned, extra = {}) {
   return d;
 }
 
-test("motor, juntos: um serviço vê o bloqueio — a organização inteira sai da escolha e o grupo vai para outra organização", async (t) => {
+test("motor, juntos: um serviço vê o bloqueio — saem a conta e as da organização sem leitura boa recente; a que leu bem há pouco continua", async (t) => {
   const ctx = setup(t);
   const { engine, store } = ctx;
   await engine.setRules({ rules: { devicePlacement: "together" } });
   addAccount(ctx, 1, "org-team", { weekly: 30, orgName: "Grupo" });
-  addAccount(ctx, 4, "org-team", { weekly: 0, orgName: "Grupo" }); // a "melhor" pelo uso, mas da mesma organização
+  addAccount(ctx, 4, "org-team", { weekly: 0, orgName: "Grupo", readAgo: 2 * HOUR }); // a "melhor" pelo uso, mas sem leitura recente
+  addAccount(ctx, 7, "org-team", { weekly: 10, orgName: "Grupo" }); // leu o uso agora há pouco: o assento dela atende
   addAccount(ctx, 6, "org-max", { weekly: 50 });
   const mac = addDevice(ctx, "mac", 1);
   const hermes = addDevice(ctx, "hermes", 1);
   assert.ok(engine.stateFor("mac").features.includes("code_blocked"));
   const r = await engine.codeBlocked("mac");
   assert.equal(r.switched, true);
-  assert.equal(r.to, 6, "nem a 4: é da mesma organização");
+  assert.equal(r.to, 7, "nem a 4 (marcada junto): a 7 leu o uso há pouco");
   assert.deepEqual(r.blocked.sort(), [1, 4]);
-  assert.match(r.text, /organização Grupo .*desligou o Claude Code/);
-  assert.equal(mac.assigned, 6);
-  assert.equal(hermes.assigned, 6, "juntos: o grupo vai junto");
+  assert.match(r.text, /a conta 1 não pode usar o Claude Code \(a organização Grupo recusa/);
+  assert.equal(mac.assigned, 7);
+  assert.equal(hermes.assigned, 7, "juntos: o grupo vai junto");
   assert.ok(store.state.accounts["1"].codeBlocked && store.state.accounts["4"].codeBlocked);
+  assert.equal(store.state.accounts["7"].codeBlocked, undefined);
   assert.equal(store.state.accounts["6"].codeBlocked, undefined);
   // A tela não mostra as contas como "fora da rotação" (é marca do motor, não escolha da pessoa).
   assert.equal(engine.records()["4"].disabled, false);
   // Antecipação/espalhar não volta para elas enquanto a marca vale.
   engine.decideAll();
-  assert.equal(mac.assigned, 6);
+  assert.equal(mac.assigned, 7);
   // Depois de 6 h a marca vence e as contas voltam à escolha.
   ctx.clock.t += CODE_BLOCK_TTL_MS + MIN;
   assert.deepEqual(engine.codeBlockedNumbers(), []);
@@ -114,20 +116,20 @@ test("motor, separados: o serviço bloqueado sai mesmo com a troca automática d
   assert.equal(mac.assigned, 6);
 });
 
-test("motor: sem conta de outra organização — fica, e diz por quê", async (t) => {
+test("motor: nenhuma outra conta que atenda — fica, e diz por quê", async (t) => {
   const ctx = setup(t);
   const { engine } = ctx;
   await engine.setRules({ rules: { devicePlacement: "together" } });
   addAccount(ctx, 1, "org-team");
-  addAccount(ctx, 4, "org-team");
+  addAccount(ctx, 4, "org-team", { readAgo: 2 * HOUR }); // sem leitura recente: marcada junto
   const mac = addDevice(ctx, "mac", 1);
   const r = await engine.codeBlocked("mac");
   assert.equal(r.switched, false);
-  assert.match(r.text, /não há conta de outra organização/);
+  assert.match(r.text, /não há outra conta que atenda/);
   assert.equal(mac.assigned, 1);
 });
 
-test("motor: a leitura de uso vê o bloqueio — marca a organização e tira os serviços dela; leitura boa depois solta a conta", async (t) => {
+test("motor: a leitura de uso vê o bloqueio — marca só aquela conta (um aviso por organização) e tira os serviços dela; leitura boa solta", async (t) => {
   let blocked = true;
   const ctx = setup(t, (token) => (blocked || token !== "acesso-1" ? { ok: false, error: "org_blocked", status: 403 } : { ok: true, usage: { fiveHour: null, sevenDay: { pct: 1, resetsAt: null }, scoped: [] } }));
   const { engine, store } = ctx;
@@ -136,15 +138,18 @@ test("motor: a leitura de uso vê o bloqueio — marca a organização e tira os
   addAccount(ctx, 4, "org-team", { orgName: "Grupo" });
   addAccount(ctx, 6, "org-max");
   const mac = addDevice(ctx, "mac", 1);
+  const alertas = () => store.state.history.filter((h) => h.kind === "alert" && /não pode usar o Claude Code/.test(h.text)).length;
   await engine.pollAccount(1);
-  assert.ok(store.state.accounts["1"].codeBlocked && store.state.accounts["4"].codeBlocked);
+  assert.ok(store.state.accounts["1"].codeBlocked);
+  assert.equal(store.state.accounts["4"].codeBlocked, undefined, "a 4 é conferida pela leitura dela (o bloqueio é por assento)");
   assert.equal(store.state.accounts["1"].usageError, "org_blocked");
-  assert.equal(mac.assigned, 6, "saiu sem esperar um erro no Claude Code");
-  const alerts = store.state.history.filter((h) => h.kind === "alert" && /desligou o Claude Code/.test(h.text));
-  assert.equal(alerts.length, 1);
-  // Outra leitura bloqueada da mesma organização: não repete o aviso.
+  assert.ok([4, 6].includes(mac.assigned), "saiu sem esperar um erro no Claude Code");
+  assert.equal(alertas(), 1);
+  // A leitura da 4 também é recusada: marca a 4, sem repetir o aviso da organização.
   await engine.pollAccount(4);
-  assert.equal(store.state.history.filter((h) => h.kind === "alert" && /desligou o Claude Code/.test(h.text)).length, 1);
+  assert.ok(store.state.accounts["4"].codeBlocked);
+  assert.equal(mac.assigned, 6);
+  assert.equal(alertas(), 1);
   // A organização liberou: a leitura boa solta a conta 1.
   blocked = false;
   await engine.pollAccount(1);

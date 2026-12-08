@@ -30,7 +30,18 @@
   sempre). O gancho de retomar manda **uma** mensagem por troca em cada conversa.
 - **Cliente 1.3.0** (Hermes, Orca, OpenBot, Câmeras): lê o mesmo erro e manda o mesmo evento.
 
+### Servidor 2.10.1 (08/12/2026, 12:15): o bloqueio é por assento
+
+- Às 11:20 a leitura de uso do 2.10.0 marcou a organização inteira. Logo depois as contas 24, 15, 7, 21, 20 e 22
+  voltaram a ler o uso, mas cada leitura recusada de outra conta marcava de novo a organização toda, inclusive elas.
+- Conferido às 12:15: as que voltaram têm assento atribuído (`seat_tier` `team_tier_1` ou `team_standard`); as que
+  continuam recusadas (1, 4, 11, 12, 13, 14, 16, 17, 18, 19, 23, 25, 26) têm `seat_tier: unassigned`. O erro diz
+  "organization", mas na prática é o assento de cada conta.
+- 2.10.1: a leitura de uso marca e solta **só a própria conta** (um aviso no histórico por organização). O erro visto
+  num serviço marca a conta e as da mesma organização **sem leitura de uso boa nos últimos 30 min**. Texto: "a conta N
+  não pode usar o Claude Code (a organização X recusa o login dela pela assinatura)".
+
 ### O que o Swap não resolve
 
-O bloqueio é configuração da organização na Anthropic. Para as contas Team voltarem, o administrador do Team precisa
-conferir no claude.ai (Configurações da organização) a atribuição dos assentos e o acesso ao Claude Code.
+O bloqueio é configuração do Team na Anthropic. Para as contas voltarem, o administrador do Team precisa atribuir um
+assento a cada membro no claude.ai (Configurações da organização → Membros).

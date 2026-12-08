@@ -49,7 +49,7 @@ const { createWeb, webReplacer, uaSummary } = require("./web");
 const access = require("./access");
 const { cortar, nomeEmUso, NOME_EM_USO_MSG } = require("./nomes");
 
-const VERSION = "2.10.0";
+const VERSION = "2.10.1";
 const MAX_BODY = 256 * 1024; // corpo máximo aceito
 const HARD_BODY = MAX_BODY * 4; // acima disso nem lê o resto: responde 413 e fecha
 const PAIR_TTL_MS = 10 * 60 * 1000;

@@ -209,7 +209,7 @@ async function cmdStatus() {
     }
     const flags = [];
     if (a.disabled) flags.push("fora da rotação");
-    if (a.codeBlockedAt) flags.push(`a organização desligou o Claude Code (visto ${fmtAgo(a.codeBlockedAt, now)}; fora da escolha)`);
+    if (a.codeBlockedAt) flags.push(`Claude Code recusado pela organização (visto ${fmtAgo(a.codeBlockedAt, now)}; fora da escolha)`);
     if (a.devices && a.devices.length) flags.push(`em uso por: ${a.devices.join(", ")}`);
     if (flags.length) console.log(`      ${flags.join(" · ")}`);
   }

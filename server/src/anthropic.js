@@ -272,7 +272,7 @@ function createAnthropic({ tokenUrl = DEFAULT_TOKEN_URL, apiBase = DEFAULT_API_B
 
   /**
    * Lê o uso da conta dona do access token.
-   * → { ok: true, usage } | { ok: false, error: "unauthorized"|"rate_limited"|"transient"|"bad_response", status, retryAfterSec }
+   * → { ok: true, usage } | { ok: false, error: "unauthorized"|"rate_limited"|"org_blocked"|"transient"|"bad_response", status, retryAfterSec }
    */
   async function usage(accessToken) {
     const fail = (error, status, retryAfterSec = null) => ({ ok: false, error, status, retryAfterSec });
@@ -295,6 +295,18 @@ function createAnthropic({ tokenUrl = DEFAULT_TOKEN_URL, apiBase = DEFAULT_API_B
       const ra = retryAfterOf(res, now());
       await discard(res);
       return fail("rate_limited", 429, ra);
+    }
+    if (res.status === 403) {
+      // "OAuth authentication is currently not allowed for this organization" (oauth_not_allowed_for_organization):
+      // a organização da conta desligou o login pela assinatura — o Claude Code também é recusado. Não é passageiro.
+      let body = null;
+      try {
+        body = await readJson(res);
+      } catch {}
+      const e = isObj(body) && isObj(body.error) ? body.error : null;
+      const code = e && isObj(e.details) ? str(e.details.error_code) : null;
+      if (code === "oauth_not_allowed_for_organization") return fail("org_blocked", 403);
+      return fail("transient", 403, retryAfterOf(res, now()));
     }
     if (!res.ok) {
       const ra = retryAfterOf(res, now());

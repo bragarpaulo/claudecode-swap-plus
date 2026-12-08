@@ -25,6 +25,8 @@ const USO = `Uso: node server/src/cli.js <comando>
   devices        lista os serviços conectados
   revoke <id>    desconecta um serviço (o token dele para de valer na hora);
                  basta o começo do id, se não houver outro igual
+  switch <id|todos> <n|melhor>   troca o serviço de conta (no modo "juntos", o grupo vai junto);
+                 "todos" pede para cada serviço; "melhor" deixa o servidor escolher
   model <id> <modelo|auto>   fixa o modelo de um serviço (ex.: model 3f89 claude-fable-5-2): ele só vai
                  para conta que tem esse modelo; "auto" volta ao automático (o modelo que ele usar)
 
@@ -207,6 +209,7 @@ async function cmdStatus() {
     }
     const flags = [];
     if (a.disabled) flags.push("fora da rotação");
+    if (a.codeBlockedAt) flags.push(`Claude Code recusado pela organização (visto ${fmtAgo(a.codeBlockedAt, now)}; fora da escolha)`);
     if (a.devices && a.devices.length) flags.push(`em uso por: ${a.devices.join(", ")}`);
     if (flags.length) console.log(`      ${flags.join(" · ")}`);
   }
@@ -362,6 +365,23 @@ async function cmdLoginExpires(nArg, atArg) {
   console.log("O painel avisa quando faltarem menos de 3 dias.");
 }
 
+/** switch <id|todos> <conta|melhor>: troca o serviço (ou cada um) de conta; no modo "juntos" o grupo vai junto. */
+async function cmdSwitch(idArg, nArg) {
+  if (!idArg || !nArg || !(/^\d{1,6}$/.test(nArg) || nArg === "melhor")) {
+    throw new CliError("diga o serviço e a conta: node server/src/cli.js switch <id|todos> <número da conta|melhor>   (veja os ids com: devices)");
+  }
+  const number = nArg === "melhor" ? null : Number(nArg);
+  const ids = idArg === "todos" ? (await call("GET", "/admin/devices")).map((d) => d.id) : [idArg];
+  for (const id of ids) {
+    try {
+      const r = await call("POST", `/admin/devices/${encodeURIComponent(id)}/switch`, { number });
+      console.log(`${id}: ${r.text || (r.switched ? `conta ${r.to}` : "nada mudou")}`);
+    } catch (e) {
+      console.log(`${id}: não trocou (${(e && e.message) || e})`);
+    }
+  }
+}
+
 async function cmdRule(key, value) {
   if (!key || value === undefined) throw new CliError("diga a regra e o valor: node server/src/cli.js rule <chave> <valor>   (ex.: rule devicePlacement together)");
   const v = /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
@@ -439,6 +459,8 @@ async function main(argv) {
       return cmdAllowed();
     case "login-expires":
       return cmdLoginExpires(arg, arg2);
+    case "switch":
+      return cmdSwitch(arg, arg2);
     case "rule":
       return cmdRule(arg, arg2);
     case "model":

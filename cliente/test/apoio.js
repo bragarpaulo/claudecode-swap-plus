@@ -117,6 +117,7 @@ async function servidorFalso(agora = Date.now) {
       devices: [],
       diag: {},
       warnings: s.avisos,
+      ...(s.features ? { features: s.features } : {}),
     };
   };
   s.contar = (metodo, caminho) => s.chamadas.filter((c) => c.metodo === metodo && c.caminho === caminho).length;

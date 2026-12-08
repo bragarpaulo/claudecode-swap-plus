@@ -24,6 +24,8 @@
 //   - só posta se houve login novo gravado pelo Swap depois do erro, ou até 20 s antes dele — troca automática,
 //     troca manual no painel ou relogin, tanto faz. Espera até 30 min; sem login novo nesse tempo, desiste;
 //   - uma retomada por troca: se a conta nova também falhar, espera a PRÓXIMA troca (não vira laço);
+//   - uma mensagem por troca, mesmo com vários erros esperando na mesma conversa (a pessoa insistiu, a conversa
+//     tentou de novo): o primeiro que vê a troca a reivindica (arquivo criado com exclusividade); os outros saem calados;
 //   - no máximo 6 retomadas por hora por conversa;
 //   - desligado em ~/.swap-plus/retomar.json ({ "enabled": false }), nada acontece;
 //   - nunca escreve o token em lugar nenhum. O que fez fica em ~/.swap-plus/retomar.log.
@@ -144,6 +146,25 @@ function readState(session) {
   return { at: (Array.isArray(prev.at) ? prev.at : []).filter((t) => Number(t) > now - 3600 * 1000), used: Number(prev.used) > 0 ? Number(prev.used) : 0 };
 }
 
+/**
+ * Reivindica a troca `at` para esta conversa: só um dos ganchos que esperam nela posta a mensagem. Criar o arquivo
+ * com "wx" é atômico: quem chega depois recebe EEXIST. Limpa as reivindicações velhas desta conversa. → true = é minha
+ */
+function claimSwap(session, at) {
+  const base = `swap-plus-retomar-${String(session || "x").replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64)}-`;
+  const dir = os.tmpdir();
+  try {
+    const old = Date.now() - 3600 * 1000;
+    for (const f of fs.readdirSync(dir)) if (f.startsWith(base) && f.endsWith(".claim") && mtime(path.join(dir, f)) < old) fs.rmSync(path.join(dir, f), { force: true });
+  } catch {}
+  try {
+    fs.closeSync(fs.openSync(path.join(dir, `${base}${Math.round(at)}.claim`), "wx"));
+    return true;
+  } catch (e) {
+    return !(e && e.code === "EEXIST"); // outro erro (pasta sem escrita): segue como antes
+  }
+}
+
 /** No máximo MAX_PER_HOUR retomadas por hora por conversa. true = pode (e anota esta, com a troca que ela usou). */
 function underCap(session, usedNow) {
   const st = readState(session);
@@ -183,6 +204,7 @@ async function main() {
   const t0 = Date.now();
   const at = await waitForSwap(t0, readState(session).used);
   if (!at) return log(session, error, `o Swap Plus não trocou de conta em ${WAIT_MS >= 60000 ? Math.round(WAIT_MS / 60000) + " min" : Math.round(WAIT_MS / 1000) + " s"}; nada enviado`);
+  if (!claimSwap(session, at)) return; // outro erro desta conversa já retoma com esta troca
   if (!underCap(session, at)) return log(session, error, `já foram ${MAX_PER_HOUR} retomadas nesta conversa na última hora; nada enviado`);
   await sleep(SETTLE_MS);
   const said = typeof cfg.text === "string" && cfg.text.trim() ? cfg.text.trim().slice(0, 300) : DEFAULT_TEXT;

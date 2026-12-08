@@ -49,7 +49,7 @@ const { createWeb, webReplacer, uaSummary } = require("./web");
 const access = require("./access");
 const { cortar, nomeEmUso, NOME_EM_USO_MSG } = require("./nomes");
 
-const VERSION = "2.9.0";
+const VERSION = "2.11.0";
 const MAX_BODY = 256 * 1024; // corpo máximo aceito
 const HARD_BODY = MAX_BODY * 4; // acima disso nem lê o resto: responde 413 e fecha
 const PAIR_TTL_MS = 10 * 60 * 1000;
@@ -1471,7 +1471,13 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
       const r = (await engine.modelMissing(device.id, model)) || {};
       return { switched: !!r.switched, text: typeof r.text === "string" ? r.text : "", noModel: r.noModel || null, state: await stateOf(device) };
     }
-    if (body.kind !== "limit_hit") throw bad('kind precisa ser "limit_hit" ou "model_missing"');
+    if (body.kind === "code_blocked") {
+      // "Your organization has disabled Claude subscription access for Claude Code" (2.10.0): a organização da conta
+      // em uso desligou o Claude Code pela assinatura; as contas dela saem da escolha e o servidor troca na hora.
+      const r = (await engine.codeBlocked(device.id)) || {};
+      return { switched: !!r.switched, text: typeof r.text === "string" ? r.text : "", state: await stateOf(device) };
+    }
+    if (body.kind !== "limit_hit") throw bad('kind precisa ser "limit_hit", "model_missing" ou "code_blocked"');
     const label = body.label === undefined || body.label === null ? null : cleanText(String(body.label), 80) || null;
     const r = (await engine.limitHit(device.id, label)) || {};
     return { switched: !!r.switched, text: typeof r.text === "string" ? r.text : "", state: await stateOf(device) };
@@ -1588,6 +1594,7 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
         alias: a.alias ?? null,
         dead: a.dead ? a.dead.reason || "dead" : null,
         disabled: !!a.disabled,
+        codeBlockedAt: Number(a.codeBlocked) > 0 ? Number(a.codeBlocked) : null, // o motor apaga a marca vencida
         accessExpiresAt: (a.cred && a.cred.expiresAt) ?? null,
         loginExpiresAt: (a.cred && a.cred.refreshTokenExpiresAt) ?? null,
         lastRefreshAt: a.lastRefreshAt ?? null,
@@ -1677,6 +1684,15 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
     return { ok: true, sent, why, subject: summary.subject, text: summary.text, expiring: summary.expiring, dead: summary.dead, unknown: summary.unknown };
   }
 
+  /** POST /admin/devices/:id/switch { number } → troca o serviço (no modo "juntos", o grupo) de conta, como o painel. */
+  async function adminSwitch({ params, body }) {
+    const id = params[0];
+    if (!isObj(state().devices[id])) throw new HttpError(404, "not_found", "serviço não encontrado");
+    const r = (await engine.switchDevice(id, parseSwitchNumber(body.number), "admin")) || {};
+    log.info(`[admin] troca do serviço ${id}: ${r.switched ? r.text : `nada mudou (${r.text || "?"})`}`);
+    return { switched: !!r.switched, to: r.to ?? null, text: typeof r.text === "string" ? r.text : "" };
+  }
+
   const adminRoutes = [
     { m: "GET", p: /^\/v1\/health$/, quiet: true, fn: () => ({ ok: true, version: VERSION }) },
     { m: "POST", p: /^\/admin\/weekly-notice$/, body: true, fn: weeklyNotice },
@@ -1692,6 +1708,7 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
     { m: "POST", p: /^\/admin\/allow$/, body: true, fn: ({ body }) => allowEmail(body.email) },
     { m: "POST", p: /^\/admin\/deny$/, body: true, fn: ({ body }) => denyEmail(body.email) },
     { m: "POST", p: /^\/admin\/accounts\/(\d{1,6})\/login-expires$/, body: true, fn: setLoginExpires },
+    { m: "POST", p: /^\/admin\/devices\/([A-Za-z0-9_-]{1,64})\/switch$/, body: true, fn: adminSwitch },
     // Regras pela linha de comando do servidor (ex.: serviços juntos, troca automática).
     {
       m: "PUT",

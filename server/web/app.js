@@ -615,6 +615,10 @@
   }
 
   const isDead = (a) => !!a.dead || a.usageStatus === "relogin_required";
+  // Claude Code recusado (servidor 2.11.0): a organização recusa o login desta conta pela assinatura (em 08/12/2026, o
+  // assento do Team sem atribuição). O servidor tira a conta da escolha e confere sozinho; a marca vale até 6 h.
+  const REFUSED_MS = 6 * 3600 * 1000;
+  const isRefused = (a) => Number(a.codeBlockedAt) > 0 && nowMs() - Number(a.codeBlockedAt) < REFUSED_MS;
 
   /**
    * Login que precisa ser refeito: morto ("dead"), já vencido ("expired") ou vencendo em menos de 3 dias ("soon",
@@ -1222,6 +1226,7 @@
       devs.length ? badge("on", devs.length === 1 ? "Em 1 serviço" : `Em ${devs.length} serviços`) : null,
       o.pos ? badge("plain", `${o.pos}º na fila`) : null,
       al && al.kind === "dead" ? badge("dead", "Login morto") : null,
+      isRefused(a) ? badge("dead", "Claude Code recusado") : null,
       // rascunho de "Ajustes desta conta" ainda não salvo (o cartão pode estar fechado)
       h("span", { class: "dirty", id: `acc-${n}-rowdirty`, text: acctDraft.has(n) ? "Alterações não salvas" : "" })
     );
@@ -1231,6 +1236,13 @@
           { class: "ralert" + (bad ? " bad" : "") + (al.kind === "dead" ? " still" : "") },
           h("span", { class: "visually-hidden", text: bad ? "Problema: " : "Atenção: " }),
           al.kind === "dead" ? "Login morto: é preciso entrar de novo com esta conta" : loginAlertText(al)
+        )
+      : isRefused(a)
+      ? h(
+          "span",
+          { class: "ralert bad still" },
+          h("span", { class: "visually-hidden", text: "Problema: " }),
+          `Claude Code recusado (visto por último ${fmtWhen(a.codeBlockedAt)}): fora da escolha até voltar; o servidor confere sozinho`
         )
       : null;
 
@@ -1275,7 +1287,16 @@
 
     // --- situação (ok: linha discreta; login morto: caixa vermelha; fora da troca: texto apagado)
     const sitParts = [];
+    const refused = isRefused(a);
     if (dead) sitParts.push(h("span", { class: "badtext", text: "login morto — clique em “Entrar de novo” (abaixo) e entre com esta conta" }));
+    if (refused) {
+      sitParts.push(
+        h("span", {
+          class: "badtext",
+          text: `${dead ? " · " : ""}Claude Code recusado (visto por último ${fmtWhen(a.codeBlockedAt)}): a organização${org ? ` ${org}` : ""} recusa o login desta conta pela assinatura — no Team, quase sempre o assento sem atribuição (Configurações da organização → Membros). A troca automática não usa a conta; o servidor relê o uso dela a cada poucos minutos e a devolve sozinho quando voltar.`,
+        })
+      );
+    }
     if (a.disabled) {
       sitParts.push(
         h("span", {
@@ -1284,11 +1305,11 @@
         })
       );
     }
-    if (!dead && !a.disabled) sitParts.push(h("span", { class: "oktext", text: "ok" }));
+    if (!dead && !refused && !a.disabled) sitParts.push(h("span", { class: "oktext", text: "ok" }));
     const sit = h(
       "p",
-      { class: "sit" + (dead ? " callout" : a.disabled ? " off" : "") },
-      h("span", { class: "dot " + (dead ? "bad" : a.disabled ? "" : "on"), "aria-hidden": "true" }),
+      { class: "sit" + (dead || refused ? " callout" : a.disabled ? " off" : "") },
+      h("span", { class: "dot " + (dead || refused ? "bad" : a.disabled ? "" : "on"), "aria-hidden": "true" }),
       h("span", { class: "sittext" }, h("span", { class: "k", text: "Situação: " }), sitParts)
     );
 
@@ -1736,7 +1757,7 @@
       devs.length ? `em uso em ${devs.length === 1 ? "1 serviço" : `${devs.length} serviços`}` : null,
       ...devs,
       pos ? `${pos}º na fila` : null,
-      isDead(a) ? "login morto" : a.disabled ? null : "situação ok",
+      isDead(a) ? "login morto" : isRefused(a) ? "claude code recusado" : a.disabled ? null : "situação ok",
       al && al.kind === "soon" ? `login vencendo ${loginAlertText(al)}` : null,
       al && al.kind === "expired" ? loginAlertText(al) : null,
       usageOf(a) ? null : "sem leitura de uso",
@@ -1751,6 +1772,23 @@
    * ("1º na fila") é a da fila, não a da lista: a conta em uso sobe sem mudar de posição.
    * A busca da aba (filters.contas) só esconde linhas: não mexe na ordem nem no que está aberto.
    */
+  /** "23 contas: 10 atendem · 13 com o Claude Code recusado · 1 login morto · 1 fora da troca" (topo da lista). */
+  function accountSummary(all) {
+    const dead = all.filter(isDead).length;
+    const refused = all.filter((a) => !isDead(a) && isRefused(a)).length;
+    const off = all.filter((a) => !isDead(a) && !isRefused(a) && a.disabled).length;
+    const ok = all.length - dead - refused - off;
+    const parts = [
+      h("span", { class: "oktext", text: `${ok} ${ok === 1 ? "atende" : "atendem"}` }),
+      refused ? h("span", { class: "badtext", text: `${refused} com o Claude Code recusado` }) : null,
+      dead ? h("span", { class: "badtext", text: `${dead} com login morto` }) : null,
+      off ? h("span", { class: "muted", text: `${off} fora da troca` }) : null,
+    ].filter(Boolean);
+    const kids = [h("b", { text: `${all.length} ${all.length === 1 ? "conta" : "contas"}: ` })];
+    parts.forEach((p, i) => kids.push(i ? " · " : "", p));
+    return h("p", { class: "accsum", id: "acc-summary" }, ...kids);
+  }
+
   function renderAccounts(box) {
     for (const n of [...acctDraft.keys()]) if (!accById(n)) acctDraft.delete(n);
     for (const n of [...ownUi]) if (!accById(n)) ownUi.delete(n);
@@ -1765,13 +1803,13 @@
     }
     const inQ = queueOrder(all.filter((a) => !a.disabled));
     const posOf = new Map(); // número da conta → posição na fila (login morto não entra na fila)
-    for (const a of inQ) if (!isDead(a)) posOf.set(Number(a.number), posOf.size + 1);
+    for (const a of inQ) if (!isDead(a) && !isRefused(a)) posOf.set(Number(a.number), posOf.size + 1);
     const pos = (a) => posOf.get(Number(a.number)) || null;
     const off = all.filter((a) => a.disabled).sort(byNumber);
     const list = [...inQ.filter(inUse), ...off.filter(inUse), ...inQ.filter((a) => !inUse(a)), ...off.filter((a) => !inUse(a))];
     const shown = searchFilter("contas", list, (a) => accountWords(a, pos(a)));
     paintSearch("contas", shown.length, list.length);
-    const kids = [];
+    const kids = [accountSummary(all)];
     if (!inQ.length && !filters.contas.trim()) kids.push(emptyState("Nenhuma conta participa da troca agora", "Clique numa conta e ligue “Participa da troca”."));
     if (shown.length) kids.push(h("div", { class: "accounts" }, shown.map((a) => accountCard(a, pos(a)))));
     else kids.push(h("div", { class: "emptystate card" }, noResults("contas", "cada conta (número, apelido, e-mail, plano, situação, fila e os serviços nela)")));

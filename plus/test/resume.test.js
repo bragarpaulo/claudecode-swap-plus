@@ -284,6 +284,24 @@ test("retomar.js: acesso cancelado e os outros erros DA CONTA retomam com o moti
   assert.equal(got.length, 4, "nada postado para os erros que não são da conta");
 });
 
+test("retomar.js: vários erros da mesma conversa esperando a mesma troca → uma mensagem só (08/12/2026: quatro “Troquei de conta” seguidos)", async (t) => {
+  const { root, dir, claude } = tmp(t);
+  const { sock, got } = await inbox(t, root);
+  const session = sid(); // sem troca nenhuma ainda: os ganchos esperam
+  // O pedido falhou, a pessoa escreveu “ué” e falhou de novo, a caixa de entrada repetiu: três ganchos esperando.
+  const waiting = [1, 2, 3].map(() => runHook({ dir, claude, input: event(session, "oauth_org_not_allowed"), sock, waitMs: 5000, more: { SWAP_PLUS_RESUME_SETTLE_MS: "0" } }));
+  await settle(400);
+  resume.markApplied({ number: 6, gen: 2 }, dir);
+  await Promise.all(waiting);
+  await settle();
+  assert.equal(got.length, 1, "uma troca, uma mensagem");
+  // Outra conversa esperando a mesma troca também recebe a dela.
+  const other = sid();
+  await runHook({ dir, claude, input: event(other, "oauth_org_not_allowed"), sock, waitMs: 3000 });
+  await settle();
+  assert.equal(got.length, 2);
+});
+
 test("retomar.js: desligado na opção não posta; texto próprio vai no lugar do padrão", async (t) => {
   const { root, dir, claude } = tmp(t);
   const { sock, got } = await inbox(t, root);

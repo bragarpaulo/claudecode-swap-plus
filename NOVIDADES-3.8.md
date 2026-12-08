@@ -55,6 +55,16 @@
   `ORCA_SWAP_VERSAO` e `OPENBOT_SWAP_VERSAO`).
 - Ambiente local: `POST /_simular/uso { "conta": 2, "recusada": true }` faz a conta responder o 403 do assento.
 
+### Servidor 2.11.2 (08/12/2026): sem vai-e-volta entre contas esgotadas
+
+- Às 17:58–18:08 sobraram duas contas, cada uma esgotada num limite diferente: a 9 (Fable em 100%) e a 24 (sessão de
+  5h batida, mas a leitura de uso dela ainda velha). O grupo (NoteWin, Câmeras, Orca, OpenBot) ia de uma para a outra
+  dezenas de vezes em 10 min, às vezes a cada 2 s; cada troca regrava o login no meio da conversa — no Orca aparecia
+  "falha de conexão".
+- Agora a conta que um serviço acabou de ver bater o limite não é destino de troca por 10 min e, depois disso, até o
+  servidor reler o uso dela. Sem outra conta com folga, os serviços ficam onde estão e o histórico diz "nenhuma outra
+  conta tem folga". Só o servidor muda: nada a atualizar nos clientes nem na extensão.
+
 ### O que o Swap não resolve
 
 O bloqueio é configuração do Team na Anthropic. Para as contas voltarem, o administrador do Team precisa atribuir um

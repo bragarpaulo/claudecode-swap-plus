@@ -2248,8 +2248,18 @@ test("serviços juntos: limitHit de um serviço troca o grupo inteiro na hora", 
   assert.equal(store.state.history[0].device, "d1");
   assert.ok(engine.pollSoon.has(1), "relê o uso da conta que bateu o limite");
 
-  // Sozinho na conta: o texto de sempre.
+  // A conta 1 acabou de bater o limite: logo em seguida não é destino (2.11.2 — o vai-e-volta de 08/12/2026).
   d2.lastSeen = 0;
+  const r1 = await engine.limitHit("d1", "limite semanal");
+  assert.equal(r1.switched, false);
+  assert.match(r1.text, /nenhuma outra conta tem folga/);
+  assert.deepEqual([d1.assigned, d2.assigned], [2, 2]);
+
+  // 11 min depois, com uma leitura nova da conta 1 (sessão zerada), ela volta a servir.
+  clock.t += 11 * MIN;
+  d1.lastSeen = clock.t;
+  setUsage(engine, 1, { session: 0 });
+  // Sozinho na conta: o texto de sempre.
   const r2 = await engine.limitHit("d1", "limite semanal");
   assert.equal(r2.switched, true);
   assert.equal(r2.text, "Trocou na hora da conta 2 para a conta 1: a conta 2 bateu o limite semanal");

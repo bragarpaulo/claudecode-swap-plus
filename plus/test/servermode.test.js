@@ -2041,7 +2041,8 @@ test("8i. servidor 2.7.0: “requires usage credits” vai ao servidor (model_mi
     fs.rmSync(tr, { force: true });
   }
 
-  // b) nenhuma conta com Fable: o servidor não troca e manda o modelBlock → a pergunta; “Mudar” passa o padrão
+  // b) nenhuma conta com Fable: o servidor não troca e manda o modelBlock → (3.8.1) com a troca automática do modelo
+  // ligada, o padrão passa sozinho para o outro modelo do par, sem perguntar
   await prepararServidor();
   escreverSettings({ model: "fable" });
   fake.features = ["want_model", "model_missing"];
@@ -2055,7 +2056,6 @@ test("8i. servidor 2.7.0: “requires usage credits” vai ao servidor (model_mi
     fake.modelBlock = block;
     return { status: 200, body: { switched: false, noModel: "Fable", text: block.text, state: fake.stateFor(call.device) } };
   };
-  ui.warn = (msg, buttons) => (/Você quer mudar/.test(msg) ? buttons.find((b) => /^Mudar para/.test(b)) : undefined);
   await limparLimite();
   T.resetAbsentAsk();
   mark = fake.calls.length;
@@ -2063,34 +2063,42 @@ test("8i. servidor 2.7.0: “requires usage credits” vai ao servidor (model_mi
   tr = escreverTranscricao("creditos-27b", "c.jsonl", [linhaConversa("claude-fable-5-2"), linhaCreditos()]);
   try {
     await T.checkLimitErrors();
-    await waitFor(() => lerSettings().model === "claude-opus-5-5" || lerSettings().model === "opus", 3000, "o padrão passar para o Opus 5.5 depois do sim");
-    const ask = notes.slice(n0).filter((n) => /Você quer mudar/.test(n.message));
-    assert.equal(ask.length, 1);
-    assert.equal(ask[0].message, "Não há mais nenhuma conta com Fable disponível. Você quer mudar para o Opus 5.5?");
-    assert.equal(ask[0].modal, true);
-    assert.deepEqual(ask[0].buttons, ["Mudar para o Opus 5.5", "Continuar esperando o Fable"]);
-    assert.match(ask[0].detail, /escolha Opus 5\.5 no seletor de modelo e mande “continue”/);
-    // O batimento seguinte traz o mesmo modelBlock: não pergunta de novo.
+    await waitFor(() => lerSettings().model === "claude-opus-5-5" || lerSettings().model === "opus", 3000, "o padrão passar sozinho para o Opus 5.5");
+    assert.equal(notes.slice(n0).filter((n) => /Você quer mudar/.test(n.message)).length, 0, "não pergunta");
+    assert.ok(notes.slice(n0).some((n) => /modelo padrão do Claude Code passou para o Opus 5\.5/.test(n.message)), "avisa a troca do modelo");
+    assert.equal(lerMarcador().state, "fallback", "o marcador guarda o de antes, para voltar quando o Fable voltar");
+    // O batimento seguinte traz o mesmo modelBlock: nada de novo.
+    const n1 = notes.length;
     await ciclo();
     await sleep(100);
-    assert.equal(notes.slice(n0).filter((n) => /Você quer mudar/.test(n.message)).length, 1, "uma pergunta por vez sem conta com o modelo");
+    assert.equal(notes.slice(n1).filter((n) => /modelo padrão do Claude Code passou/.test(n.message)).length, 0, "um aviso por episódio");
   } finally {
     fs.rmSync(tr, { force: true });
     delete fake.handlers["POST /v1/events"];
   }
 
-  // c) outra vez sem conta com Fable (outro episódio), vindo só pelo batimento; “Continuar esperando” não mexe em nada
+  // c) troca automática do modelo DESLIGADA: outra vez sem conta com Fable (outro episódio), vindo só pelo batimento —
+  // aí pergunta, como antes; “Continuar esperando” não mexe em nada
+  await cfgApi.update("autoModel.enabled", false);
   escreverSettings({ model: "fable" });
   T.clearModelMarker();
   fake.modelBlock = { ...block, since: block.since + 3600e3 };
   ui.warn = (msg, buttons) => (/Você quer mudar/.test(msg) ? buttons.find((b) => /^Continuar/.test(b)) : undefined);
   n0 = notes.length;
-  await ciclo();
-  await waitFor(() => notes.slice(n0).some((n) => /fico de olho/.test(n.message)), 3000, "a resposta “continuar esperando”");
-  assert.equal(notes.slice(n0).filter((n) => /Você quer mudar/.test(n.message)).length, 1);
-  assert.equal(lerSettings().model, "fable");
-  resetUi();
-  fake.modelBlock = null;
+  try {
+    await ciclo();
+    await waitFor(() => notes.slice(n0).some((n) => /fico de olho/.test(n.message)), 3000, "a resposta “continuar esperando”");
+    const ask = notes.slice(n0).filter((n) => /Você quer mudar/.test(n.message));
+    assert.equal(ask.length, 1);
+    assert.equal(ask[0].message, "Não há mais nenhuma conta com Fable disponível. Você quer mudar para o Opus 5.5?");
+    assert.equal(ask[0].modal, true);
+    assert.deepEqual(ask[0].buttons, ["Mudar para o Opus 5.5", "Continuar esperando o Fable"]);
+    assert.equal(lerSettings().model, "fable");
+  } finally {
+    await cfgApi.update("autoModel.enabled", undefined);
+    resetUi();
+    fake.modelBlock = null;
+  }
 });
 
 test("8j. o caso de 29/11/2026 01:44: padrão no Fable e o computador cai numa conta sem Fable — o padrão NÃO muda e o Swap pede outra conta", { timeout: T_MAX }, async () => {

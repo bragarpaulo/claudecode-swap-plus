@@ -783,6 +783,16 @@ async function askModelChange(block) {
     const name = block.model;
     const pair = pairMissing(name);
     const S = pair.secondaryLabel;
+    const acc = block.account === null || block.account === undefined ? null : Number(block.account);
+    if (autoModelOn()) {
+      // 3.8.1 (pedido do dono em 08/12/2026: "se não tiver mais o Fable, muda sozinho para o Opus 5.5; quando o saldo
+      // do Fable voltar, volta para ele"): com a troca automática do modelo ligada, não pergunta — muda o padrão para o
+      // outro modelo do par e avisa. A volta é a de sempre (checkModelSwitch → backToPreferred), também com modelo fixo.
+      await pushHistory([{ ts: new Date().toISOString(), kind: "alert", text: `Nenhuma conta com ${name} disponível: passei para o ${S} até o ${name} voltar` }]);
+      const res = await fallbackToOpus({ pair, reason: "limit", seen: true, account: acc, holdUntil: Date.now() + modelSwitch.HOLD_MS });
+      if (!res) vscode.window.showInformationMessage(`Swap Plus: nenhuma conta com ${name} disponível. ${continueTip(pair)}`);
+      return res;
+    }
     const change = `Mudar para o ${S}`;
     const keep = `Continuar esperando o ${name}`;
     await pushHistory([{ ts: new Date().toISOString(), kind: "alert", text: `Nenhuma conta com ${name} disponível` }]);
@@ -794,7 +804,6 @@ async function askModelChange(block) {
       keep
     );
     if (c === change) {
-      const acc = block.account === null || block.account === undefined ? null : Number(block.account);
       const res = await fallbackToOpus({ pair, reason: "limit", seen: true, account: acc, holdUntil: Date.now() + modelSwitch.HOLD_MS });
       if (!res) vscode.window.showInformationMessage(`Swap Plus: ${continueTip(pair)}`);
       return res;

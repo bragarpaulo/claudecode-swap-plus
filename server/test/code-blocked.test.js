@@ -143,6 +143,8 @@ test("motor: a leitura de uso vê o bloqueio — marca só aquela conta (um avis
   assert.ok(store.state.accounts["1"].codeBlocked);
   assert.equal(store.state.accounts["4"].codeBlocked, undefined, "a 4 é conferida pela leitura dela (o bloqueio é por assento)");
   assert.equal(store.state.accounts["1"].usageError, "org_blocked");
+  // Relida no ritmo das contas paradas (20 min), não em 2/5/10 min: não gasta o orçamento das contas boas.
+  assert.equal(store.state.accounts["1"].pollBackoffUntil, ctx.clock.t + 20 * MIN);
   assert.ok([4, 6].includes(mac.assigned), "saiu sem esperar um erro no Claude Code");
   assert.equal(alertas(), 1);
   // A leitura da 4 também é recusada: marca a 4, sem repetir o aviso da organização.

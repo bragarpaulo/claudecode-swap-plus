@@ -47,7 +47,7 @@ const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_
 const access = require("./access");
 const { cortar } = require("./nomes"); // cortes por ponto de código (nunca meio emoji)
 
-const VERSION = "2.11.0";
+const VERSION = "2.11.1";
 const TICK_MS = 15 * 1000;
 const ACTIVE_MS = 5 * 60 * 1000; // dispositivo visto nos últimos 5 min = ativo
 // Presença (para mostrar e, desde a 2.5.5, para saber quem segura cada conta: holders): contato = qualquer pedido autenticado do serviço. Quem falou com
@@ -1694,7 +1694,9 @@ class Engine {
       return;
     }
     acc.pollFailures = (Number(acc.pollFailures) || 0) + 1;
-    const step = POLL_BACKOFF_MIN[Math.min(acc.pollFailures - 1, POLL_BACKOFF_MIN.length - 1)];
+    // Claude Code recusado (assento sem atribuição) não é passageiro: relê no ritmo das contas paradas (20 min), não
+    // em 2/5/10 min — senão as recusadas gastam o orçamento (24 leituras/h) e as contas boas ficam com o uso velho.
+    const step = res.error === "org_blocked" ? POLL_IDLE_MS / 60000 : POLL_BACKOFF_MIN[Math.min(acc.pollFailures - 1, POLL_BACKOFF_MIN.length - 1)];
     acc.pollBackoffUntil = t + step * 60000;
     acc.nextPollAt = acc.pollBackoffUntil;
     acc.usage = null;

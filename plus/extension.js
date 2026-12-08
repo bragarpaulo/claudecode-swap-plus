@@ -1388,7 +1388,12 @@ async function checkLimitErrorsNow() {
   const label = model ? null : limitLabel(hit.text);
   if ((!model && !label) || !claimLimit(hit.ts)) return null;
   if (model) return modelLimitHit(model, hit); // limite de um modelo: o modelo padrão passa para o Opus 5.5
-  return serverLimitHit(label); // limite da conta: quem decide a troca é o servidor
+  // Limite da conta: quem decide a troca é o servidor. 3.8.2: junto, quando renova e qual foi (o servidor 2.12.0+
+  // segura a conta fora da escolha até lá — nas contas Max/Ultra a leitura de uso não mostra a sessão de 5h).
+  const body = { kind: "limit_hit", label };
+  if (hit.resetsAt > Date.now()) body.resetsAt = hit.resetsAt;
+  if (hit.rateLimitType) body.limitType = hit.rateLimitType;
+  return serverLimitHit(label, { body });
 }
 
 function setupLimitWatch() {

@@ -77,6 +77,15 @@
   modelo padrão do Claude Code não vale para eles; e o "modelo reserva" do Claude Code (`fallbackModel`) não entra em
   limite de uso (429; conferido no Claude Code 2.1.337). Neles o modelo é escolhido no próprio app.
 
+### Servidor 2.12.0, cliente 1.4.0, extensão 3.8.2 (08/12/2026): o limite vem com a hora de renovar
+
+- Quando um serviço bate o limite de 5 horas ou o semanal, o cliente (Hermes, Orca, OpenBot) e o VS Code mandam ao
+  servidor a hora em que ele renova, que o Claude Code grava junto do erro. O servidor deixa a conta fora da troca até
+  essa hora. Importa nas contas Max/Ultra (6, 9, 10, 27): a leitura de uso delas não mostra o limite de 5 horas, e às
+  18:00 a 9 parecia ter folga com a sessão já esgotada até 18:50.
+- No painel, a conta mostra a etiqueta "Limite batido · renova …".
+- Limite só do Fable (ou de outro modelo) não segura a conta: ela ainda serve para os outros modelos.
+
 ### O que o Swap não resolve
 
 O bloqueio é configuração do Team na Anthropic. Para as contas voltarem, o administrador do Team precisa atribuir um

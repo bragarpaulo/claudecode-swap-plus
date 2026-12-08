@@ -3532,7 +3532,11 @@ test("22h. duas janelas veem o mesmo erro de limite ao mesmo tempo: UM POST /v1/
   await prepararServidor();
   await limparLimite();
   const j2 = novaJanela();
-  const tr = escreverTranscricao("limite-duplo", "conversa.jsonl", [linhaConversa("claude-fable-5-2"), linhaLimite("You've hit your 5-hour limit · resets 10:20pm (America/Sao_Paulo)")]);
+  // 3.8.2: como o Claude Code grava de verdade (caso de 08/12/2026): com quotaLimits — a hora de renovar vai junto.
+  const renova = Math.floor(Date.now() / 1000) + 3000;
+  const comCota = JSON.parse(linhaLimite("You've hit your 5-hour limit · resets 10:20pm (America/Sao_Paulo)"));
+  comCota.quotaLimits = { status: "rejected", resetsAt: renova, rateLimitType: "five_hour" };
+  const tr = escreverTranscricao("limite-duplo", "conversa.jsonl", [linhaConversa("claude-fable-5-2"), JSON.stringify(comCota)]);
   try {
     j2.T.transcripts.invalidate();
     const mark = fake.calls.length;
@@ -3545,7 +3549,7 @@ test("22h. duas janelas veem o mesmo erro de limite ao mesmo tempo: UM POST /v1/
     assert.deepEqual(quem.filter(Boolean).length, 1);
     const ev = fake.since(mark).filter(isEvents);
     assert.equal(ev.length, 1, JSON.stringify(ev.map((e) => e.body)));
-    assert.deepEqual(ev[0].body, { kind: "limit_hit", label: "limite da sessão de 5h" });
+    assert.deepEqual(ev[0].body, { kind: "limit_hit", label: "limite da sessão de 5h", resetsAt: renova * 1000, limitType: "five_hour" });
   } finally {
     fs.rmSync(tr, { force: true });
     await j2.fechar();

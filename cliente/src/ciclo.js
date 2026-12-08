@@ -121,7 +121,11 @@ class Cliente {
       const lim = this.limiteVisto(ativ, resp);
       if (lim) {
         const sabe = lim.bloqueio && Array.isArray(resp && resp.features) && resp.features.includes("code_blocked");
-        const r = await cliente.request("POST", "/v1/events", sabe ? { kind: "code_blocked" } : { kind: "limit_hit", label: lim.rotulo });
+        // 1.4.0: junto do limite, quando ele renova e qual foi (o servidor 2.12.0+ segura a conta até lá; o antigo ignora).
+        const corpo = { kind: "limit_hit", label: lim.rotulo };
+        if (lim.resetsAt) corpo.resetsAt = lim.resetsAt;
+        if (lim.tipo) corpo.limitType = lim.tipo;
+        const r = await cliente.request("POST", "/v1/events", sabe ? { kind: "code_blocked" } : corpo);
         m.limiteDesde = Math.max(m.limiteDesde, lim.ts);
         if (r && r.state) {
           resp = this.conferir(r.state);
@@ -270,6 +274,8 @@ class Cliente {
   limiteVisto(ativ, resp) {
     const h = ativ.limite;
     if (!h) return null;
+    // Quando o limite renova (epoch ms) e qual foi ("five_hour", "seven_day"…), se o Claude Code gravou.
+    const renova = (x) => ({ resetsAt: Number(x.resetsAt) > 0 ? Number(x.resetsAt) : null, tipo: typeof x.rateLimitType === "string" ? x.rateLimitType : null });
     const semAviso = () => {
       this.mem.limiteDesde = Math.max(this.mem.limiteDesde, h.ts);
       return null;
@@ -281,11 +287,11 @@ class Cliente {
     // Aviso que não diz qual limite foi (o Hermes só sabe "bateu"): decide pelo uso da conta (modeloPeloUso).
     const modelo = this.modelSwitch.limitModel(h.text, h.rateLimitType) || (h.aviso && !h.text && !h.rateLimitType ? this.modeloPeloUso(resp) : null);
     if (modelo) {
-      if (modelo === "Fable" && resp.rules && resp.rules.onModelLimit === "switchAccount") return { rotulo: "limite do Fable", ts: h.ts };
+      if (modelo === "Fable" && resp.rules && resp.rules.onModelLimit === "switchAccount") return { rotulo: "limite do Fable", ts: h.ts, ...renova(h) };
       return semAviso();
     }
     const rotulo = this.rotuloDaConta(h.text);
-    return rotulo ? { rotulo, ts: h.ts } : semAviso();
+    return rotulo ? { rotulo, ts: h.ts, ...renova(h) } : semAviso();
   }
 
   /**

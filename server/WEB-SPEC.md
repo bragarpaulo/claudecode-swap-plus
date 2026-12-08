@@ -98,7 +98,7 @@ PanelState:
 ```js
 { version, serverTime, me: { email, admin: true },
   adminEmails: [ ... ],                                  // ADMIN_EMAILS (definidos no servidor)
-  accounts: [ PublicAccount + { loginExpiresAt, accessExpiresAt, lastRefreshAt, gen, disabled, codeBlockedAt (2.11.0: quando o Claude Code foi recusado para a conta; null = atende), threshold, weeklyThreshold, modelThreshold, priority, alias, assignedDevices: [{ id, name }] } ],
+  accounts: [ PublicAccount + { loginExpiresAt, accessExpiresAt, lastRefreshAt, gen, disabled, codeBlockedAt (2.11.0: quando o Claude Code foi recusado para a conta; null = atende), limitHitUntil (2.12.0: limite da conta visto num serviço, fora da escolha até esta hora; null = nada; etiqueta "Limite batido · renova …"), threshold, weeklyThreshold, modelThreshold, priority, alias, assignedDevices: [{ id, name }] } ],
   rules, ruleDefaults, autoSwitch,
   devices: [ { id, name, platform, googleEmail, createdAt, lastSeen, lastContact, active, connected, presence, assigned } ],
                                                          // lastContact, connected, presence: presença do serviço, desde a 2.5.3 (ver "2.5.3")

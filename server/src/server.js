@@ -49,7 +49,7 @@ const { createWeb, webReplacer, uaSummary } = require("./web");
 const access = require("./access");
 const { cortar, nomeEmUso, NOME_EM_USO_MSG } = require("./nomes");
 
-const VERSION = "2.11.2";
+const VERSION = "2.12.0";
 const MAX_BODY = 256 * 1024; // corpo máximo aceito
 const HARD_BODY = MAX_BODY * 4; // acima disso nem lê o resto: responde 413 e fecha
 const PAIR_TTL_MS = 10 * 60 * 1000;
@@ -1479,7 +1479,11 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
     }
     if (body.kind !== "limit_hit") throw bad('kind precisa ser "limit_hit", "model_missing" ou "code_blocked"');
     const label = body.label === undefined || body.label === null ? null : cleanText(String(body.label), 80) || null;
-    const r = (await engine.limitHit(device.id, label)) || {};
+    // 2.12.0: quando o limite renova (epoch ms) e qual foi (rateLimitType do Claude Code: "five_hour", "seven_day"…).
+    // Os dois são opcionais: cliente antigo manda só o rótulo.
+    const resetsAt = Number(body.resetsAt) > 0 ? Number(body.resetsAt) : null;
+    const limitType = typeof body.limitType === "string" && /^[a-z0-9_]{1,40}$/.test(body.limitType) ? body.limitType : null;
+    const r = (await engine.limitHit(device.id, label, { resetsAt, limitType })) || {};
     return { switched: !!r.switched, text: typeof r.text === "string" ? r.text : "", state: await stateOf(device) };
   }
 
@@ -1595,6 +1599,7 @@ function createApp({ store, engine, config, now = Date.now, log = createLogger()
         dead: a.dead ? a.dead.reason || "dead" : null,
         disabled: !!a.disabled,
         codeBlockedAt: Number(a.codeBlocked) > 0 ? Number(a.codeBlocked) : null, // o motor apaga a marca vencida
+        limitHitUntil: Number(a.limitHitUntil) > Date.now() ? Number(a.limitHitUntil) : null, // limite da conta visto num serviço: renova a esta hora
         accessExpiresAt: (a.cred && a.cred.expiresAt) ?? null,
         loginExpiresAt: (a.cred && a.cred.refreshTokenExpiresAt) ?? null,
         lastRefreshAt: a.lastRefreshAt ?? null,

@@ -158,3 +158,47 @@ test("leitura nova logo depois do limite não encurta os 10 min mínimos", async
   clock.t += 60 * MIN;
   assert.equal(engine.st.accounts["24"].limitHitAt, undefined, "marca vencida é apagada");
 });
+
+// ------------------------------------------------------------------ 2.12.0: a hora da renovação vem junto
+
+test("limite da sessão com a hora de renovar: a conta fica fora da escolha até essa hora, mesmo com leitura nova sem a sessão (Max/Ultra)", async (t) => {
+  const ctx = await scenario(t);
+  const { engine, store, clock, reads } = ctx;
+  const resetsAt = clock.t + 52 * MIN; // "resets 6:50pm"
+  await engine.limitHit("orca", "limite da sessão de 5h", { resetsAt, limitType: "five_hour" });
+  assert.equal(store.state.devices.orca.assigned, 9);
+  assert.equal(engine.st.accounts["24"].limitHitUntil, resetsAt);
+
+  // 20 min depois, a leitura nova vem sem a sessão de 5h (como nas contas Max/Ultra) e o Fable da 9 esgotado.
+  clock.t += 20 * MIN;
+  touch(ctx);
+  reads[24] = { sevenDay: usageOf(clock.t).sevenDay, scoped: [{ name: "Fable", pct: 0, resetsAt: new Date(clock.t + 5 * DAY).toISOString() }] };
+  await engine.pollAccount(24);
+  assert.ok(engine.limitHitNumbers().includes(24), "a leitura não diz nada da sessão: vale a hora que o serviço mandou");
+  engine.decideAll(clock.t);
+  assert.equal(store.state.devices.orca.assigned, 9, "não volta para a 24 antes de renovar");
+
+  // Passou da hora: volta a ser destino.
+  clock.t = resetsAt + MIN;
+  touch(ctx);
+  reads[24] = { ...reads[24] };
+  await engine.pollAccount(24);
+  reads[9] = usageOf(clock.t, { session: 20, fable: 100 });
+  await engine.pollAccount(9);
+  assert.ok(!engine.limitHitNumbers().includes(24));
+  assert.equal(engine.st.accounts["24"].limitHitUntil, undefined, "marca vencida é apagada");
+  engine.decideAll(clock.t);
+  assert.equal(store.state.devices.orca.assigned, 24);
+});
+
+test("limite de um modelo (Fable) com a hora de renovar não segura a conta até lá; hora absurda também não", async (t) => {
+  const ctx = await scenario(t);
+  const { engine, clock } = ctx;
+  await engine.limitHit("orca", "limite do Fable", { resetsAt: clock.t + 2 * DAY, limitType: "seven_day_overage_included" });
+  assert.equal(engine.st.accounts["24"].limitHitUntil, undefined, "limite de modelo: só os 10 min de sempre");
+  await engine.limitHit("orca", "limite da sessão de 5h", { resetsAt: clock.t + 30 * DAY, limitType: "five_hour" });
+  assert.equal(engine.st.accounts["9"].limitHitUntil, undefined, "mais de 8 dias à frente: dado estranho, não vale");
+  await engine.limitHit("orca", "limite da sessão de 5h", { resetsAt: clock.t - MIN, limitType: "five_hour" });
+  assert.equal(engine.st.accounts[String(engine.st.devices.orca.assigned)].limitHitUntil, undefined, "hora já passada: não vale");
+  assert.ok(engine.stateFor("orca").features.includes("limit_reset"));
+});

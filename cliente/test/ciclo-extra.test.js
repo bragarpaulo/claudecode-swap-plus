@@ -235,9 +235,22 @@ test('limite do Fable: só avisa ("limite do Fable") quando a regra do servidor 
   relogio.t += 30 * SEG;
   baterLimite(c, TXT_FABLE, "seven_day_overage_included", "sessao-2");
   const s = await cliente.ciclo();
-  assert.deepEqual(eventos(servidor), [{ kind: "limit_hit", label: "limite do Fable" }]);
+  assert.deepEqual(eventos(servidor), [{ kind: "limit_hit", label: "limite do Fable", limitType: "seven_day_overage_included" }]);
   assert.equal(s.conta.numero, 2);
   assert.equal(c.lerCredencial().claudeAiOauth.accessToken, servidor.contas[2].accessToken);
+});
+
+test("1.4.0: o limite vai com a hora da renovação e o tipo, quando o Claude Code gravou (o caso de 08/12/2026)", async (t) => {
+  const c = await cenario(t);
+  const { servidor, cliente, relogio } = c;
+  await cliente.ciclo({ forcar: true });
+  relogio.t += 30 * SEG;
+  const renova = Math.floor((relogio.t + 52 * 60 * SEG) / 1000); // o Claude Code grava em segundos
+  const linha = linhaDeLimite("You've hit your 5-hour limit · resets 6:50pm (America/Sao_Paulo)", relogio.t);
+  linha.quotaLimits = { status: "rejected", resetsAt: renova, rateLimitType: "five_hour" };
+  gravarTranscricao(c.pastaClaude, { nome: "sessao-5h", linhas: [linha], mtime: relogio.t });
+  await cliente.ciclo();
+  assert.deepEqual(eventos(servidor), [{ kind: "limit_hit", label: "limite da sessão de 5h", resetsAt: renova * 1000, limitType: "five_hour" }]);
 });
 
 test("limite do Fable reconhecido só pelo texto (sem o tipo gravado) segue a mesma regra", async (t) => {

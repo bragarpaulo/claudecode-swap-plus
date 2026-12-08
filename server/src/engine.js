@@ -47,7 +47,7 @@ const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_
 const access = require("./access");
 const { cortar } = require("./nomes"); // cortes por ponto de código (nunca meio emoji)
 
-const VERSION = "2.11.2";
+const VERSION = "2.12.0";
 const TICK_MS = 15 * 1000;
 const ACTIVE_MS = 5 * 60 * 1000; // dispositivo visto nos últimos 5 min = ativo
 // Presença (para mostrar e, desde a 2.5.5, para saber quem segura cada conta: holders): contato = qualquer pedido autenticado do serviço. Quem falou com
@@ -179,11 +179,18 @@ const CODE_OK_FRESH_MS = 30 * 60 * 1000; // leitura de uso boa mais nova que iss
 // em 10 min, às vezes a cada 2 s — e cada troca regrava o login no meio da conversa (Orca: "falha de conexão").
 const LIMIT_HIT_HOLD_MS = 10 * 60 * 1000;
 const LIMIT_HIT_MAX_MS = 60 * 60 * 1000;
+// (2.12.0) O serviço também manda QUANDO o limite renova e QUAL foi (o Claude Code grava os dois na transcrição:
+// quotaLimits.resetsAt / rateLimitType). Limite da conta inteira (sessão de 5h ou semanal): a conta fica fora da escolha
+// até essa hora — as contas Max/Ultra vêm SEM a sessão de 5h na leitura de uso (em 08/12/2026 a 9 parou com "You've hit
+// your 5-hour limit · resets 6:50pm" e o painel só mostrava semanal e Fable), então a leitura nova não diz nada da
+// sessão. Limite de um modelo (Fable, Opus…) não entra: a conta ainda serve para os outros modelos.
+const ACCOUNT_LIMIT_TYPES = new Set(["five_hour", "seven_day"]);
+const LIMIT_UNTIL_MAX_MS = 8 * 24 * 3600 * 1000; // hora de renovar mais longe que isso: dado estranho, não vale
 // Modelo FIXO do serviço (2.9.0): dev.model = o ID do modelo que este serviço usa ("claude-fable-5-2"), escolhido pela
 // pessoa (painel → Serviços, ou a tela do Swap Plus no VS Code). Vale sempre, sem depender do que os batimentos
 // contam: o serviço com o modelo fixo no Fable só vai para conta que tem o Fable. Sem ele (null), vale o que o serviço
 // usa de verdade (acima), como na 2.7.0.
-const FEATURES = ["want_model", "model_missing", "device_model", "code_blocked"]; // o que este servidor sabe fazer (a extensão olha)
+const FEATURES = ["want_model", "model_missing", "device_model", "code_blocked", "limit_reset"]; // o que este servidor sabe fazer (a extensão olha)
 
 /** Status HTTP sugerido para cada `.code` de erro lançado pelo motor. */
 const ERROR_STATUS = {
@@ -982,6 +989,12 @@ class Engine {
    * LIMIT_HIT_MAX_MS.) Marca vencida é apagada.
    */
   isLimitHit(a, t = this.now()) {
+    const until = Number(a && a.limitHitUntil) || 0;
+    if (until) {
+      if (t < until) return true;
+      delete a.limitHitUntil;
+      this.dirty = true;
+    }
     const at = Number(a && a.limitHitAt) || 0;
     if (!at) return false;
     const age = t - at;
@@ -2707,8 +2720,10 @@ class Engine {
   /**
    * O Claude Code do dispositivo registrou "You've hit your limit". → { switched, text }
    * Modo "together": troca na hora todos os ativos que estão na mesma conta (o grupo).
+   * opts (2.12.0, opcional): { resetsAt: epoch ms em que o limite renova, limitType: "five_hour" | "seven_day" | … }
+   * — limite da conta inteira com hora de renovar: a conta fica fora da escolha até lá (ACCOUNT_LIMIT_TYPES).
    */
-  async limitHit(deviceId, label) {
+  async limitHit(deviceId, label, opts = {}) {
     const dev = this.needDevice(deviceId);
     const lbl = str(label) ? cortar(str(label), 80) : "limite de uso";
     const t = this.now();
@@ -2718,6 +2733,12 @@ class Engine {
     this.pollSoon.add(acc.number); // reler o uso dela logo, para não voltar para ela por dado velho
     // E até lá (no mínimo LIMIT_HIT_HOLD_MS) ela não é destino de troca: o dado de uso dela pode estar velho.
     acc.limitHitAt = t;
+    const until = Number(isObj(opts) && opts.resetsAt) || 0;
+    const type = isObj(opts) && typeof opts.limitType === "string" ? opts.limitType : "";
+    if (ACCOUNT_LIMIT_TYPES.has(type) && until > t && until <= t + LIMIT_UNTIL_MAX_MS && until > (Number(acc.limitHitUntil) || 0)) {
+      acc.limitHitUntil = until;
+      this.log.info(`[limite] conta ${acc.number}: ${type === "five_hour" ? "sessão de 5h" : "semanal"} batida; fora da escolha até ${new Date(until).toISOString()}`);
+    }
     this.dirty = true;
     if (!access.canUse(this.st, dev, acc.number)) {
       // A conta atual não está (mais) liberada para este serviço: sai dela já, com a troca automática

@@ -210,6 +210,7 @@ async function cmdStatus() {
     const flags = [];
     if (a.disabled) flags.push("fora da rotação");
     if (a.codeBlockedAt) flags.push(`Claude Code recusado pela organização (visto ${fmtAgo(a.codeBlockedAt, now)}; fora da escolha)`);
+    if (a.limitHitUntil) flags.push(`limite batido num serviço: fora da escolha até ${fmtDate(a.limitHitUntil)}`);
     if (a.devices && a.devices.length) flags.push(`em uso por: ${a.devices.join(", ")}`);
     if (flags.length) console.log(`      ${flags.join(" · ")}`);
   }

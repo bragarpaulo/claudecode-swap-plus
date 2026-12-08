@@ -1227,6 +1227,7 @@
       o.pos ? badge("plain", `${o.pos}º na fila`) : null,
       al && al.kind === "dead" ? badge("dead", "Login morto") : null,
       isRefused(a) ? badge("dead", "Claude Code recusado") : null,
+      !isRefused(a) && Number(a.limitHitUntil) > nowMs() ? badge("plain", `Limite batido · renova ${fmtWhen(a.limitHitUntil)}`) : null,
       // rascunho de "Ajustes desta conta" ainda não salvo (o cartão pode estar fechado)
       h("span", { class: "dirty", id: `acc-${n}-rowdirty`, text: acctDraft.has(n) ? "Alterações não salvas" : "" })
     );

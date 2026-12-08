@@ -853,6 +853,7 @@ test("painel: cada rota chama o engine certo; PanelState no formato da WEB-SPEC;
     "lastGoodAgeSeconds",
     "lastGoodUsage",
     "lastRefreshAt",
+    "limitHitUntil",
     "loginExpiresAt",
     "modelThreshold",
     "number",

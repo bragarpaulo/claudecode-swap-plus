@@ -298,6 +298,9 @@ tem o modelo não é trocada por uma sem ele).
   (Fable em 100%) e a 24 (sessão de 5h batida, leitura de uso ainda abaixo da linha) trocaram o grupo de lugar
   dezenas de vezes, às vezes a cada 2 s; cada troca regrava o login no meio da conversa (o Orca mostrava "falha de
   conexão"). Teste: `server/test/limit-hit-hold.test.js`.
+- (2.12.0) Com a hora da renovação no aviso (`resetsAt`, `limitType` = `five_hour` ou `seven_day`), a conta fica fora
+  da escolha até essa hora, com ou sem leitura nova: as contas Max/Ultra vêm sem a sessão de 5h na leitura de uso. Limite
+  de modelo (Fable, Opus…) não entra. Feature `limit_reset`. Mandam: cliente 1.4.0 e extensão 3.8.2.
 - `decide()` chamado sem a regra (regras de quem não a conhece, como o modo local da extensão) não faz o corte.
 - Por que existe: em 21/11/2026 14:03 a estratégia `max` levou todos os serviços para a conta 22 (a cota semanal dela
   zerava às 22:00) com o Fable em 89%; 12 min depois o Fable acabou e duas conversas pararam. Com o padrão (10) essa
@@ -472,7 +475,7 @@ acontecem se o motor tiver o método (`typeof … === "function"`). O que o moto
 | `GET /v1/credential` | — | `{ number, gen, claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier, refreshTokenExpiresAt? }, oauthAccount }` (nunca `refreshToken`) ou 409 `{error:"no_account"}` |
 | `POST /v1/logins` | `{ claudeAiOauth, oauthAccount, plan? }` | `{ number, created }` ou 422 `{error: code, message}`; serviço que não é do administrador → 403 `not_admin` (abaixo) |
 | `POST /v1/switch` | `{ number \| null }` | StateResponse |
-| `POST /v1/events` | `{ kind: "limit_hit", label }` ou (2.7.0) `{ kind: "model_missing", model }` ("requires usage credits": a conta em uso não tem o modelo) ou (2.10.0) `{ kind: "code_blocked" }` (403 `oauth_not_allowed_for_organization`: a organização recusa o login da conta em uso pela assinatura — em 08/12/2026, por assento sem atribuição; a conta e as da mesma organização sem leitura de uso boa nos últimos 30 min saem da escolha por 6 h — a leitura de uso que vê o mesmo 403 marca só a própria conta (2.10.1), e uma leitura boa solta a conta) | `{ switched, text, state }` (+ `noModel` no `model_missing`) |
+| `POST /v1/events` | `{ kind: "limit_hit", label, resetsAt?, limitType? }` (2.12.0: `resetsAt` = epoch ms em que o limite renova e `limitType` = o `rateLimitType` do Claude Code; com `five_hour` ou `seven_day`, a conta fica fora da escolha até essa hora — `acc.limitHitUntil`, no máximo 8 dias à frente) ou (2.7.0) `{ kind: "model_missing", model }` ("requires usage credits": a conta em uso não tem o modelo) ou (2.10.0) `{ kind: "code_blocked" }` (403 `oauth_not_allowed_for_organization`: a organização recusa o login da conta em uso pela assinatura — em 08/12/2026, por assento sem atribuição; a conta e as da mesma organização sem leitura de uso boa nos últimos 30 min saem da escolha por 6 h — a leitura de uso que vê o mesmo 403 marca só a própria conta (2.10.1), e uma leitura boa solta a conta) | `{ switched, text, state }` (+ `noModel` no `model_missing`) |
 | `PATCH /v1/accounts/:n` | `{ disabled?, threshold?, weeklyThreshold?, modelThreshold?, priority?, alias? }` (linhas: 50–100 ou null = regra geral) | StateResponse |
 | `DELETE /v1/accounts/:n` | — | StateResponse |
 | `PUT /v1/rules` | `{ rules?, autoSwitch? }` | StateResponse |

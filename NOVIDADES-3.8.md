@@ -47,8 +47,9 @@
   troca".
 - Conta recusada: etiqueta vermelha "Claude Code recusado", a linha "visto por último …" e, no cartão, o porquê
   (assento sem atribuição no Team) e que o servidor a devolve sozinho. Não entra na fila.
-- A volta é automática: o servidor relê o uso das contas recusadas a cada 2 a 10 min (as paradas, a cada 20 min,
-  dentro do orçamento da Anthropic) e a primeira leitura boa devolve a conta à escolha. Nada a atualizar nos clientes
+- A volta é automática: o servidor relê o uso das contas recusadas a cada 20 min, como as paradas (2.11.1; na 2.11.0
+  era a cada 2 a 10 min e as recusadas gastavam o orçamento de 24 leituras/h das contas boas), e a primeira leitura
+  boa devolve a conta à escolha. Com 23 contas, cada uma é lida mais ou menos uma vez por hora. Nada a atualizar nos clientes
   nem na extensão: quem decide é o servidor.
 - Clientes do servidor na 1.3.0: Hermes, Orca (e a ponte) e OpenBot (variáveis `SWAP_PLUS_CLIENTE_VERSAO`,
   `ORCA_SWAP_VERSAO` e `OPENBOT_SWAP_VERSAO`).

@@ -65,6 +65,18 @@
   servidor reler o uso dela. Sem outra conta com folga, os serviços ficam onde estão e o histórico diz "nenhuma outra
   conta tem folga". Só o servidor muda: nada a atualizar nos clientes nem na extensão.
 
+### Extensão 3.8.1 (08/12/2026): sem Fable em conta nenhuma, passa sozinha para o Opus 5.5
+
+- Antes, quando nenhuma conta tinha o Fable, o VS Code perguntava "Você quer mudar para o Opus 5.5?" (e o NoteWin,
+  com o modelo fixo no Fable, ficava parado esperando a resposta). Agora, com a troca automática do modelo ligada (o
+  padrão), ele muda sozinho: as conversas novas abrem no Opus 5.5, com um aviso. Quando o Fable volta na conta em uso,
+  o modelo padrão volta para o Fable, como já acontecia. Com a troca automática do modelo desligada, continua
+  perguntando.
+- A conversa que já parou não muda de modelo por fora: nela, escolher o Opus 5.5 no seletor e mandar "continue".
+- Orca e OpenBot: os dois passam o modelo na linha de comando de cada conversa (`--model=claude-fable-5-2`), então o
+  modelo padrão do Claude Code não vale para eles; e o "modelo reserva" do Claude Code (`fallbackModel`) não entra em
+  limite de uso (429; conferido no Claude Code 2.1.337). Neles o modelo é escolhido no próprio app.
+
 ### O que o Swap não resolve
 
 O bloqueio é configuração do Team na Anthropic. Para as contas voltarem, o administrador do Team precisa atribuir um

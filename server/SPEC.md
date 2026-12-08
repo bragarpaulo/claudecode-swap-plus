@@ -291,6 +291,13 @@ tem o modelo não é trocada por uma sem ele).
   (`force`), as duas no `decide()` do `plus/rules.js`; e a troca para renovar um login (`renewTarget`, acima), no motor.
 - Troca **obrigatória** (conta na linha da sessão, do semanal ou do modelo; limite batido — `limitHit`) não olha este
   número: aceita o que houver, como antes.
+- (2.11.2) Conta que um serviço acabou de ver **bater o limite** (`limitHit`, `acc.limitHitAt`) não é **destino** de
+  troca nenhuma por 10 min (`LIMIT_HIT_HOLD_MS`) e, depois disso, até uma leitura de uso mais nova que o limite batido
+  (no máximo 1 h, `LIMIT_HIT_MAX_MS`). Quem já está nela fica (a troca dele segue as regras de sempre). Entra no mesmo
+  `withoutLeaving()` das contas recusadas e das que estão saindo para renovar. Por quê: em 08/12/2026 17:58–18:08 a 9
+  (Fable em 100%) e a 24 (sessão de 5h batida, leitura de uso ainda abaixo da linha) trocaram o grupo de lugar
+  dezenas de vezes, às vezes a cada 2 s; cada troca regrava o login no meio da conversa (o Orca mostrava "falha de
+  conexão"). Teste: `server/test/limit-hit-hold.test.js`.
 - `decide()` chamado sem a regra (regras de quem não a conhece, como o modo local da extensão) não faz o corte.
 - Por que existe: em 21/11/2026 14:03 a estratégia `max` levou todos os serviços para a conta 22 (a cota semanal dela
   zerava às 22:00) com o Fable em 89%; 12 min depois o Fable acabou e duas conversas pararam. Com o padrão (10) essa

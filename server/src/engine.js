@@ -47,7 +47,7 @@ const { RULE_DEFAULTS, STRATEGY_LABELS, CAND_STALE_SEC, MODEL_EFFORTS, MODEL_ID_
 const access = require("./access");
 const { cortar } = require("./nomes"); // cortes por ponto de código (nunca meio emoji)
 
-const VERSION = "2.11.1";
+const VERSION = "2.11.2";
 const TICK_MS = 15 * 1000;
 const ACTIVE_MS = 5 * 60 * 1000; // dispositivo visto nos últimos 5 min = ativo
 // Presença (para mostrar e, desde a 2.5.5, para saber quem segura cada conta: holders): contato = qualquer pedido autenticado do serviço. Quem falou com
@@ -172,6 +172,13 @@ const LACKS_TTL_MS = DAY_MS;
 // Troca manual para uma delas continua valendo (escolha da pessoa).
 const CODE_BLOCK_TTL_MS = 6 * 3600 * 1000;
 const CODE_OK_FRESH_MS = 30 * 60 * 1000; // leitura de uso boa mais nova que isso: a conta atende, não é marcada junto
+// Conta que um serviço acabou de ver bater o limite ("You've hit your limit"): fica fora da escolha (destino de troca)
+// por LIMIT_HIT_HOLD_MS e, depois disso, até uma leitura de uso mais nova que o limite batido (no máximo
+// LIMIT_HIT_MAX_MS). Sem isso, duas contas esgotadas em limites diferentes viravam um vai-e-volta: em 08/12/2026 a 9
+// (Fable em 100%) e a 24 (sessão de 5h batida, leitura de uso ainda velha) trocaram o grupo de lugar dezenas de vezes
+// em 10 min, às vezes a cada 2 s — e cada troca regrava o login no meio da conversa (Orca: "falha de conexão").
+const LIMIT_HIT_HOLD_MS = 10 * 60 * 1000;
+const LIMIT_HIT_MAX_MS = 60 * 60 * 1000;
 // Modelo FIXO do serviço (2.9.0): dev.model = o ID do modelo que este serviço usa ("claude-fable-5-2"), escolhido pela
 // pessoa (painel → Serviços, ou a tela do Swap Plus no VS Code). Vale sempre, sem depender do que os batimentos
 // contam: o serviço com o modelo fixo no Fable só vai para conta que tem o Fable. Sem ele (null), vale o que o serviço
@@ -932,6 +939,7 @@ class Engine {
    */
   withoutLeaving(records) {
     const out = this.codeBlockedNumbers();
+    for (const n of this.limitHitNumbers()) if (!out.includes(n)) out.push(n);
     for (const [n, gen] of this.leaving) {
       const a = this.acc(n);
       if (!a || a.dead || a.gen !== gen) this.leaving.delete(n);
@@ -966,6 +974,28 @@ class Engine {
   codeBlockedNumbers(t = this.now()) {
     return this.accountList()
       .filter((a) => this.isCodeBlocked(a, t))
+      .map((a) => a.number);
+  }
+
+  /**
+   * Um serviço viu esta conta bater o limite há pouco e ainda não há leitura de uso depois disso? (LIMIT_HIT_HOLD_MS /
+   * LIMIT_HIT_MAX_MS.) Marca vencida é apagada.
+   */
+  isLimitHit(a, t = this.now()) {
+    const at = Number(a && a.limitHitAt) || 0;
+    if (!at) return false;
+    const age = t - at;
+    if (age < LIMIT_HIT_HOLD_MS) return true;
+    if (age < LIMIT_HIT_MAX_MS && !(Number(a.usageFetchedAt) > at)) return true;
+    delete a.limitHitAt;
+    this.dirty = true;
+    return false;
+  }
+
+  /** Números das contas que bateram o limite há pouco (fora das escolhas do motor como destino; quem está nela fica). */
+  limitHitNumbers(t = this.now()) {
+    return this.accountList()
+      .filter((a) => this.isLimitHit(a, t))
       .map((a) => a.number);
   }
 
@@ -2686,6 +2716,9 @@ class Engine {
     const acc = this.acc(dev.assigned);
     if (!acc) return { switched: false, text: "nenhuma conta atribuída a este serviço" };
     this.pollSoon.add(acc.number); // reler o uso dela logo, para não voltar para ela por dado velho
+    // E até lá (no mínimo LIMIT_HIT_HOLD_MS) ela não é destino de troca: o dado de uso dela pode estar velho.
+    acc.limitHitAt = t;
+    this.dirty = true;
     if (!access.canUse(this.st, dev, acc.number)) {
       // A conta atual não está (mais) liberada para este serviço: sai dela já, com a troca automática
       // ligada ou desligada (é permissão), e só para uma liberada (ou para nenhuma).
